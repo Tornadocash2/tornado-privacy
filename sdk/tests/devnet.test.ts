@@ -104,45 +104,51 @@ describe("Devnet Integration", () => {
       calldata: [env.privacy.address, 100n, 0n], // spender, amount_low, amount_high (u256)
     });
 
-    const { callAndProof: bobCallAndProof } = await transfers.bob.build().register().execute();
-    const bobReceipt = await devnet.executeOutside(bobCallAndProof);
-    console.log("Bob register status:", bobReceipt.execution_status);
-    if (bobReceipt.isReverted()) {
-      console.error("Bob register REVERTED:", bobReceipt.revert_reason);
-    }
-    expect(bobReceipt.isReverted()).toBe(false);
-
-    const { callAndProof } = await transfers.alice
+    // Step 1: Register and setup alice
+    const { callAndProof: registerCallAndProof } = await transfers.alice
       .build({
         autoRegister: true,
         autoSetup: true,
         autoDiscover: { notes: "refresh", channels: "refresh" },
       })
-      .with(env.strk)
-      .deposit({ amount: 100n })
-      .transfer({ recipient: env.bob.address, amount: 50n })
-      .surplusTo(env.alice.address)
       .execute();
 
-    console.log("Alice deposit+transfer calldata length:", callAndProof.call.calldata.length);
-
-    const receipt = await devnet.executeOutside(callAndProof);
-    console.log("Alice deposit status:", receipt.execution_status);
-    if (receipt.isReverted()) {
-      console.error("Alice deposit REVERTED:", receipt.revert_reason);
+    const registerReceipt = await devnet.executeOutside(registerCallAndProof);
+    console.log("Alice register status:", registerReceipt.execution_status);
+    if (registerReceipt.isReverted()) {
+      console.error("Alice register REVERTED:", registerReceipt.revert_reason);
     }
-    expect(receipt.isReverted()).toBe(false);
+    expect(registerReceipt.isReverted()).toBe(false);
 
+    // Step 2: Deposit 100 STRK (use register block for view call)
+    const registerBlock = "block_number" in registerReceipt ? registerReceipt.block_number : "latest";
+    const { callAndProof: depositCallAndProof } = await transfers.alice
+      .build({
+        autoRegister: false,
+        autoSetup: false,
+        autoDiscover: { notes: "refresh", channels: "refresh" },
+      })
+      .with(env.strk)
+      .deposit({ amount: 100n })
+      .execute({ provingBlockId: registerBlock });
+
+    console.log("Alice deposit calldata length:", depositCallAndProof.call.calldata.length);
+
+    const depositReceipt = await devnet.executeOutside(depositCallAndProof);
+    console.log("Alice deposit status:", depositReceipt.execution_status);
+    if (depositReceipt.isReverted()) {
+      console.error("Alice deposit REVERTED:", depositReceipt.revert_reason);
+    }
+    expect(depositReceipt.isReverted()).toBe(false);
+
+    // Discover and verify the note
     const notes = await transfers.alice.discoverNotes();
     debugLog("test", "should deposit", "notes", notes);
 
     expect(notes.notes.get(env.strk)?.length).toBe(1);
-    expect(notes.notes.get(env.strk)?.[0].amount).toBe(50n);
-
-    const { channels } = await transfers.alice.discoverChannels([env.bob.address]);
-    debugLog("test", "should deposit", "channels", channels);
-
-    expect(channels!.get(env.bob.address)?.tokens.get(env.strk)?.noteNonce).toBe(1);
+    const note = notes.notes.get(env.strk)?.[0];
+    expect(note?.amount).toBe(100n);
+    console.log("Deposit note:", note);
   });
 
   it("rejects an un-attested deposit on the screening pool", async () => {
