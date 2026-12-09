@@ -31,7 +31,6 @@ import type {
 import { AdvancedMap, AddressMap } from "../utils/maps.js";
 import { assert, isOpen } from "../utils/validation.js";
 import type { MockContracts, MockContract } from "./contracts.js";
-import { SCREENING_SIGNER_PUBLIC_KEY } from "./screening-signer.js";
 import { CairoCustomEnum } from "starknet";
 import {
   compute_channel_key,
@@ -173,16 +172,6 @@ export class MockPoolContract implements MockContract, PoolContractInterface {
   get_enc_private_key(_userAddr: StarknetAddressBigint): EncPrivateKey {
     // Mock doesn't store encrypted private keys
     return { auditor_public_key: 0n, ephemeral_pubkey: 0n, enc_private_key: 0n };
-  }
-
-  get_auditor_public_key(): bigint {
-    // Mock returns dummy auditor key
-    return 1n;
-  }
-
-  get_screener_public_key(): bigint {
-    // The key whose private half the signing mock proof provider attests with.
-    return SCREENING_SIGNER_PUBLIC_KEY;
   }
 
   get_version(): bigint {

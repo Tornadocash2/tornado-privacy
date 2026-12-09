@@ -24,7 +24,6 @@ import { CallMockProofProvider } from "./mock-proving.js";
 import { debugLog } from "../utils/logging.js";
 import type { ProofInvocationFactoryInterface } from "./proof-invocation-factory.js";
 import { toBigInt, toHex } from "../utils/convert.js";
-import { screeningCalldataSuffix } from "./screening-calldata.js";
 
 // Export the specific typed contract type for the Privacy Pool
 export type PrivacyPoolContract = TypedContractV2<typeof PrivacyPoolABI>;
@@ -118,16 +117,14 @@ export class PrivateTransfers extends AbstractPrivateTransfers {
       this.params.proofInvocationFactory.parseOutput(serverActionsCalldata);
     debugLog("private-transfers", "execute", "parsed server actions", parsedOutput);
 
-    // apply_actions takes a trailing Serde-encoded Option<ScreeningAttestation>:
-    // Some when the prover attached a screening signature, None otherwise.
-    const screeningSuffix = screeningCalldataSuffix(proof.additionalData);
+    // apply_actions no longer takes a screening attestation (screening disabled in contract).
 
     return {
       callAndProof: {
         call: {
           contractAddress: toHex(this.params.poolContractAddress),
           entrypoint: "apply_actions",
-          calldata: [...serverActionsCalldata, ...screeningSuffix],
+          calldata: serverActionsCalldata,
         },
         proof,
       },

@@ -25,8 +25,6 @@ import { TracingRpcProvider } from "./tracing-provider.js";
 import type { CallAndProof, PrivateTransfersInterface } from "../interfaces.js";
 import { createPrivateTransfers } from "../factory.js";
 import { CallMockProofProvider } from "../internal/mock-proving.js";
-import { ScreeningCallMockProofProvider } from "./screening-mock-proving.js";
-import { SCREENING_SIGNER_PUBLIC_KEY } from "./screening-signer.js";
 import {
   ContractDiscoveryProvider,
   type DiscoveryOptions,
@@ -339,17 +337,12 @@ export class Devnet {
     debugLog("devnet", "setup", "class hash:", classHash);
 
     // Deploy the contract
-    // Constructor params: governance_admin, auditor_public_key, screener_public_key, proof_validity_blocks
+    // Constructor params: governance_admin, proof_validity_blocks
     const deployResponse = await deployer.deployContract(
       {
         classHash,
         constructorCalldata: [
           deployer.address, // governance_admin
-          "0x1", // auditor_public_key (dummy value)
-          // screener_public_key: verifies deposit screening attestations. The
-          // canonical test screener key, so the signing mock provider's
-          // attestations validate on-chain.
-          "0x" + SCREENING_SIGNER_PUBLIC_KEY.toString(16),
           "450", // proof_validity_blocks (~15 min at 2s/block)
         ],
         salt: "0x0", // Deterministic salt for reproducible contract address
@@ -500,20 +493,19 @@ export async function createDevnetTestEnv(
   const env = await devnet.initialize();
   const chainId = env.chainId;
 
-  // The pool screens deposits, so use a proving provider that signs each deposit's attestation
-  // with the screener key the pool was deployed with.
+  // Pool no longer screens deposits; use standard proving provider.
   const transfers = {
     alice: createPrivateTransfers({
       account: env.alice,
       viewingKeyProvider: { getViewingKey: async () => toBigInt("0xA11CE") },
-      provingProvider: new ScreeningCallMockProofProvider(env.node, chainId),
+      provingProvider: new CallMockProofProvider(env.node, chainId),
       discoveryProvider: new ContractDiscoveryProvider(env.privacy, config?.discoveryOptions),
       poolContractAddress: env.privacy.address,
     }),
     bob: createPrivateTransfers({
       account: env.bob,
       viewingKeyProvider: { getViewingKey: async () => toBigInt("0xB0B") },
-      provingProvider: new ScreeningCallMockProofProvider(env.node, chainId),
+      provingProvider: new CallMockProofProvider(env.node, chainId),
       discoveryProvider: new ContractDiscoveryProvider(env.privacy, config?.discoveryOptions),
       poolContractAddress: env.privacy.address,
     }),
@@ -523,11 +515,9 @@ export async function createDevnetTestEnv(
 }
 
 /**
- * A transfers object for `env.alice` whose proving provider never produces a screening attestation,
- * so a deposit goes out with a trailing `Option::None`. The pool requires an attestation for every
- * deposit, so such a deposit is expected to revert; this is used to assert an un-attested deposit
- * cannot slip through. It shares alice's account and viewing key, so register/setup performed by
- * the screening transfers apply to it too.
+ * A transfers object for `env.alice` using the standard proving provider.
+ * Since the pool no longer screens deposits, this behaves identically to the
+ * main `alice` transfers. Kept for backward compatibility with tests.
  */
 export function createUnattestedAliceTransfers(env: DevnetEnvironment): PrivateTransfersInterface {
   return createPrivateTransfers({
