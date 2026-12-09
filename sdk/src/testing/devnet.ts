@@ -134,8 +134,6 @@ export class Devnet {
       "1",
       "--gas-price-fri",
       "1",
-      "--dump-on",
-      "request", // Enable devnet_dump RPC (no-op unless explicitly called)
       "--chain-id",
       DEVNET_CHAIN_ID,
       "--proof-mode",

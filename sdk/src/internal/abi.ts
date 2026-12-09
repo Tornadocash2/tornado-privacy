@@ -683,34 +683,6 @@ export const PrivacyPoolABI = [
     "interface_name": "privacy::interface::IServer"
   },
   {
-    "type": "struct",
-    "name": "privacy::snip12::ScreeningAttestation",
-    "members": [
-      {
-        "name": "issued_at",
-        "type": "core::integer::u64"
-      },
-      {
-        "name": "signature",
-        "type": "(core::felt252, core::felt252)"
-      }
-    ]
-  },
-  {
-    "type": "enum",
-    "name": "core::option::Option::<privacy::snip12::ScreeningAttestation>",
-    "variants": [
-      {
-        "name": "Some",
-        "type": "privacy::snip12::ScreeningAttestation"
-      },
-      {
-        "name": "None",
-        "type": "()"
-      }
-    ]
-  },
-  {
     "type": "interface",
     "name": "privacy::interface::IServer",
     "items": [
@@ -721,10 +693,6 @@ export const PrivacyPoolABI = [
           {
             "name": "actions",
             "type": "core::array::Span::<privacy::actions::ServerAction>"
-          },
-          {
-            "name": "screening",
-            "type": "core::option::Option::<privacy::snip12::ScreeningAttestation>"
           }
         ],
         "outputs": [],
@@ -981,28 +949,6 @@ export const PrivacyPoolABI = [
       },
       {
         "type": "function",
-        "name": "get_auditor_public_key",
-        "inputs": [],
-        "outputs": [
-          {
-            "type": "core::felt252"
-          }
-        ],
-        "state_mutability": "view"
-      },
-      {
-        "type": "function",
-        "name": "get_screener_public_key",
-        "inputs": [],
-        "outputs": [
-          {
-            "type": "core::felt252"
-          }
-        ],
-        "state_mutability": "view"
-      },
-      {
-        "type": "function",
         "name": "get_version",
         "inputs": [],
         "outputs": [
@@ -1072,30 +1018,6 @@ export const PrivacyPoolABI = [
     "type": "interface",
     "name": "privacy::interface::IAdmin",
     "items": [
-      {
-        "type": "function",
-        "name": "set_auditor_public_key",
-        "inputs": [
-          {
-            "name": "auditor_public_key",
-            "type": "core::felt252"
-          }
-        ],
-        "outputs": [],
-        "state_mutability": "external"
-      },
-      {
-        "type": "function",
-        "name": "set_screener_public_key",
-        "inputs": [
-          {
-            "name": "screener_public_key",
-            "type": "core::felt252"
-          }
-        ],
-        "outputs": [],
-        "state_mutability": "external"
-      },
       {
         "type": "function",
         "name": "set_fee_amount",
@@ -1496,14 +1418,6 @@ export const PrivacyPoolABI = [
         "type": "core::starknet::contract_address::ContractAddress"
       },
       {
-        "name": "auditor_public_key",
-        "type": "core::felt252"
-      },
-      {
-        "name": "screener_public_key",
-        "type": "core::felt252"
-      },
-      {
         "name": "proof_validity_blocks",
         "type": "core::integer::u64"
       }
@@ -1836,30 +1750,6 @@ export const PrivacyPoolABI = [
   },
   {
     "type": "event",
-    "name": "privacy::events::AuditorPublicKeySet",
-    "kind": "struct",
-    "members": [
-      {
-        "name": "auditor_public_key",
-        "type": "core::felt252",
-        "kind": "data"
-      }
-    ]
-  },
-  {
-    "type": "event",
-    "name": "privacy::events::ScreenerPublicKeySet",
-    "kind": "struct",
-    "members": [
-      {
-        "name": "screener_public_key",
-        "type": "core::felt252",
-        "kind": "data"
-      }
-    ]
-  },
-  {
-    "type": "event",
     "name": "privacy::events::OpenNoteCreated",
     "kind": "struct",
     "members": [
@@ -2054,16 +1944,6 @@ export const PrivacyPoolABI = [
       {
         "name": "Deposit",
         "type": "privacy::events::Deposit",
-        "kind": "nested"
-      },
-      {
-        "name": "AuditorPublicKeySet",
-        "type": "privacy::events::AuditorPublicKeySet",
-        "kind": "nested"
-      },
-      {
-        "name": "ScreenerPublicKeySet",
-        "type": "privacy::events::ScreenerPublicKeySet",
         "kind": "nested"
       },
       {

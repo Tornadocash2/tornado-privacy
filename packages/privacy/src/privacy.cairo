@@ -19,7 +19,7 @@ pub mod Privacy {
     };
     use privacy::interface::{IAdmin, IClient, IServer, IViews};
     use privacy::objects::{
-        EncChannelInfo, EncOutgoingChannelInfo, EncPrivateKey, EncSubchannelInfo, Note,
+        EncChannelInfo, EncOutgoingChannelInfo, EncPrivateKey, EncSubchannelInfo, EncUserAddr, Note,
         OpenNoteDeposit, OpenNoteScreeningPolicy, TokenBalances, TokenBalancesTrait,
     };
     use privacy::utils::constants::{
