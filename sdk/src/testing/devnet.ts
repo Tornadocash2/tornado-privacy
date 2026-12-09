@@ -359,6 +359,11 @@ export class Devnet {
     debugLog("devnet", "setup", "deployResponse:", deployResponse);
 
     const poolContractAddress = deployResponse.contract_address;
+    if (!poolContractAddress) {
+      throw new Error(
+        `Privacy pool deployment returned no contract address; transaction: ${deployResponse.transaction_hash}. Check the deployment receipt and constructor ABI.`
+      );
+    }
     debugLog("devnet", "setup", "Privacy contract deployed at:", poolContractAddress);
 
     // Create typed contract instance
