@@ -492,18 +492,19 @@ export async function createDevnetTestEnv(
   const chainId = env.chainId;
 
   // Pool no longer screens deposits; use standard proving provider.
+  // Use validateSignature: false to avoid simulation trace issues with L2-to-L1 messages.
   const transfers = {
     alice: createPrivateTransfers({
       account: env.alice,
       viewingKeyProvider: { getViewingKey: async () => toBigInt("0xA11CE") },
-      provingProvider: new CallMockProofProvider(env.node, chainId),
+      provingProvider: new CallMockProofProvider(env.node, chainId, { validateSignature: false }),
       discoveryProvider: new ContractDiscoveryProvider(env.privacy, config?.discoveryOptions),
       poolContractAddress: env.privacy.address,
     }),
     bob: createPrivateTransfers({
       account: env.bob,
       viewingKeyProvider: { getViewingKey: async () => toBigInt("0xB0B") },
-      provingProvider: new CallMockProofProvider(env.node, chainId),
+      provingProvider: new CallMockProofProvider(env.node, chainId, { validateSignature: false }),
       discoveryProvider: new ContractDiscoveryProvider(env.privacy, config?.discoveryOptions),
       poolContractAddress: env.privacy.address,
     }),
@@ -521,7 +522,7 @@ export function createUnattestedAliceTransfers(env: DevnetEnvironment): PrivateT
   return createPrivateTransfers({
     account: env.alice,
     viewingKeyProvider: { getViewingKey: async () => toBigInt("0xA11CE") },
-    provingProvider: new CallMockProofProvider(env.node, env.chainId),
+    provingProvider: new CallMockProofProvider(env.node, env.chainId, { validateSignature: false }),
     discoveryProvider: new ContractDiscoveryProvider(env.privacy),
     poolContractAddress: env.privacy.address,
   });
