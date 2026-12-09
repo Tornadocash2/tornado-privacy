@@ -139,6 +139,7 @@ export class CallMockProofProvider implements ProofProviderInterface {
     invocation: ProofInvocation,
     blockIdentifier?: BlockIdentifier
   ): Promise<CompiledActions> {
+    console.log("[CallMockProofProvider] compileActions blockIdentifier:", JSON.stringify(blockIdentifier));
     const signature = invocation.signature ? stark.formatSignature(invocation.signature) : [];
     if (this.options?.validateSignature === false || signature.length === 0) {
       const [serverActions, poolClassHash] = await Promise.all([

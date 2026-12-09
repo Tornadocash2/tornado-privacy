@@ -94,6 +94,7 @@ export class PrivateTransfers extends AbstractPrivateTransfers {
     { invocation, registry, warnings }: ProofInvocationResult,
     provingBlockId?: ProvingBlockId
   ): Promise<ExecuteResult> {
+    console.log("[PrivateTransfers] executeWithInvocation provingBlockId:", JSON.stringify(provingBlockId));
     const proof = await this.params.provingProvider.prove(invocation, provingBlockId);
     return this.buildExecuteResult(proof, registry, warnings);
   }

@@ -110,6 +110,7 @@ export abstract class AbstractPrivateTransfers implements PrivateTransfersInterf
    * Execute raw actions: compile, prove, and return the call+proof.
    */
   async execute(actions: Actions, options?: ExecuteOptions): Promise<ExecuteResult> {
+    console.log("[AbstractPrivateTransfers] execute options:", JSON.stringify(options, (k, v) => typeof v === 'bigint' ? v.toString() : v));
     const invocationResult = await this.createProofInvocation(actions, options);
     return this.executeWithInvocation(invocationResult, options?.provingBlockId);
   }

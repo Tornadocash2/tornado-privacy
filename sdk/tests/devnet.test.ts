@@ -121,16 +121,18 @@ describe("Devnet Integration", () => {
     expect(registerReceipt.isReverted()).toBe(false);
 
     // Step 2: Deposit 100 STRK (use register block for view call)
-    const registerBlock = "block_number" in registerReceipt ? registerReceipt.block_number : "latest";
-    const { callAndProof: depositCallAndProof } = await transfers.alice
+    const registerBlockNum = "block_number" in registerReceipt ? registerReceipt.block_number : 0;
+    const registerBlock = registerBlockNum > 0 ? { block_number: registerBlockNum } : "latest";
+    const depositBuilder = transfers.alice
       .build({
         autoRegister: false,
         autoSetup: false,
         autoDiscover: { notes: "refresh", channels: "refresh" },
       })
       .with(env.strk)
-      .deposit({ amount: 100n })
-      .execute({ provingBlockId: registerBlock });
+      .deposit({ amount: 100n });
+    console.log("[TEST] depositBuilder:", depositBuilder.constructor.name, "execute:", typeof depositBuilder.execute);
+    const { callAndProof: depositCallAndProof } = await depositBuilder.execute({ provingBlockId: registerBlock } as any);
 
     console.log("Alice deposit calldata length:", depositCallAndProof.call.calldata.length);
 

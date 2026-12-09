@@ -144,6 +144,8 @@ export class TokenOperationsBuilderImpl implements TokenOperationsBuilder {
   }
 
   async execute(options?: ExecuteOptions): Promise<ExecuteResult> {
+    console.log("[TOKEN BUILDER] execute called with:", JSON.stringify(options, (k, v) => typeof v === 'bigint' ? v.toString() : v));
+    debugLog("builder", "TokenOperationsBuilderImpl.execute called", { options });
     return this.parentBuilder.execute(options);
   }
 
@@ -312,8 +314,11 @@ export class PrivateTransfersBuilderImpl implements PrivateTransfersBuilder {
   }
 
   async execute(options?: ExecuteOptions): Promise<ExecuteResult> {
-    debugLog("builder", "PrivateTransfersBuilderImpl.execute called");
+    console.log("[PrivateTransfersBuilderImpl] execute options:", JSON.stringify(options, (k, v) => typeof v === 'bigint' ? v.toString() : v));
+    debugLog("builder", "PrivateTransfersBuilderImpl.execute called", { options });
     const { actions, mergedOptions } = this.collectActionsAndOptions(options);
+    console.log("[PrivateTransfersBuilderImpl] mergedOptions:", JSON.stringify(mergedOptions, (k, v) => typeof v === 'bigint' ? v.toString() : v));
+    debugLog("builder", "mergedOptions", { mergedOptions: JSON.stringify(mergedOptions, (k, v) => typeof v === 'bigint' ? v.toString() : v) });
     return this.transfers.execute(actions, mergedOptions);
   }
 
