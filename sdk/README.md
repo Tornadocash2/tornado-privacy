@@ -2,6 +2,27 @@
 
 TypeScript SDK for private transfers on Starknet.
 
+## Local minimal-pool deposit regression
+
+From the repository root, with Scarb and the `starknet-devnet` 0.12.0 binary on `PATH`:
+
+```sh
+npm ci
+scarb build -p privacy
+npm run build -w sdk
+npm run test:deposit-local -w sdk
+```
+
+This one test starts and stops its own loopback devnet, deploys the two-argument pool,
+registers the depositor, and deposits 100 STRK **base units** to a private note for that same
+account. No public RPC, external prover, or withdrawal is used. The upstream `CallMockProofProvider`
+simulates the signed invocation (including the pool's signature check) and builds proof facts.
+`--proof-mode none` disables cryptographic STARK proof verification on this disposable devnet;
+the pool still validates the facts. Do not use this setup as a production prover.
+
+If the pool ABI changes, rebuild the contract and run `npm run generate:abi -w sdk` followed by
+`npm run generate:pool-interface -w sdk` before building the SDK.
+
 ## Publishing
 
 To publish a release:

@@ -1,6 +1,5 @@
 #[starknet::contract(account)]
 pub mod Privacy {
-    use core::ec::EcPointTrait;
     use core::iter::Extend;
     use core::num::traits::{CheckedSub, Zero};
     use openzeppelin::access::accesscontrol::AccessControlComponent;
@@ -21,23 +20,19 @@ pub mod Privacy {
     use privacy::interface::{IAdmin, IClient, IServer, IViews};
     use privacy::objects::{
         EncChannelInfo, EncOutgoingChannelInfo, EncPrivateKey, EncSubchannelInfo, Note,
-        OpenNoteDeposit, OpenNoteScreeningPolicy, TokenBalances, TokenBalancesTrait,
+        OpenNoteDeposit, TokenBalances, TokenBalancesTrait,
     };
-    use privacy::snip12::{ScreeningAttestation, is_screening_attestation_valid};
     use privacy::utils::constants::{
-        CONTRACT_VERSION, DEPOSITOR_VALIDATION_MAX_AGE, DEPOSITOR_VALIDATION_MAX_FUTURE,
-        INVOKE_SELECTOR, INVOKE_WITH_COMPUTATION_SELECTOR, OPEN_NOTE_SALT, PRIVACY_COMPUTE_SELECTOR,
-        STRK_TOKEN_ADDRESS, VIRTUAL_SNOS, VIRTUAL_SNOS0,
+        CONTRACT_VERSION, INVOKE_SELECTOR, INVOKE_WITH_COMPUTATION_SELECTOR, OPEN_NOTE_SALT,
+        PRIVACY_COMPUTE_SELECTOR, STRK_TOKEN_ADDRESS, VIRTUAL_SNOS, VIRTUAL_SNOS0,
     };
     use privacy::utils::{
         ProofFacts, assert_valid_os_call, assert_valid_signature, compute_message_hash,
         decode_note_amount, derive_public_key, deserialize_invoke_return_data,
         enc_note_packed_value, encrypt_channel_info, encrypt_outgoing_channel_info,
-        encrypt_private_key, encrypt_subchannel_info, encrypt_user_addr,
-        extract_compile_actions_inputs, extract_server_actions_from_panic, is_canonical_key,
-        open_note, pack, panic_with_server_actions, propagate_external_panic,
-        send_message_to_server, storage_path_to_felt252, to_write_once_action, unify_address,
-        unpack,
+        encrypt_subchannel_info, extract_compile_actions_inputs, extract_server_actions_from_panic,
+        is_canonical_key, open_note, pack, panic_with_server_actions, propagate_external_panic,
+        send_message_to_server, storage_path_to_felt252, to_write_once_action, unpack,
     };
     use privacy::{errors, events};
     use starknet::account::Call;
@@ -53,8 +48,8 @@ pub mod Privacy {
         storage_write_syscall,
     };
     use starknet::{
-        ContractAddress, SyscallResultTrait, VALIDATED, get_block_timestamp, get_caller_address,
-        get_contract_address, get_execution_info,
+        ContractAddress, SyscallResultTrait, VALIDATED, get_caller_address, get_contract_address,
+        get_execution_info,
     };
     use starkware_utils::components::common_roles::CommonRolesComponent;
     use starkware_utils::components::common_roles::CommonRolesComponent::InternalTrait as CommonRolesInternalTrait;
@@ -100,16 +95,8 @@ pub mod Privacy {
         notes: Map<felt252, Note>,
         /// Map of nullifier to whether it exists.
         nullifiers: Map<felt252, bool>,
-        /// Map of open-note depositor to screening policy.
-        open_note_depositor_screening_policies: Map<ContractAddress, OpenNoteScreeningPolicy>,
         /// Map of user addresses to their public viewing keys.
         public_key: Map<ContractAddress, felt252>,
-        /// Map of user addresses to their encrypted private key.
-        enc_private_key: Map<ContractAddress, EncPrivateKey>,
-        /// Public key of the auditor used for private key encryptions.
-        auditor_public_key: felt252,
-        /// Public key of the off-chain screener who signs attestations of regular pool deposits.
-        screener_public_key: felt252,
         /// Fee amount (in FRI) charged per `apply_actions` call.
         fee_amount: u128,
         /// Address that receives the fee.
@@ -136,8 +123,6 @@ pub mod Privacy {
         ViewingKeySet: events::ViewingKeySet,
         Withdrawal: events::Withdrawal,
         Deposit: events::Deposit,
-        AuditorPublicKeySet: events::AuditorPublicKeySet,
-        ScreenerPublicKeySet: events::ScreenerPublicKeySet,
         OpenNoteCreated: events::OpenNoteCreated,
         EncNoteCreated: events::EncNoteCreated,
         OpenNoteDeposited: events::OpenNoteDeposited,
@@ -146,21 +131,14 @@ pub mod Privacy {
         FeeAmountSet: events::FeeAmountSet,
         FeeCollectorSet: events::FeeCollectorSet,
         ProofValidityBlocksSet: events::ProofValidityBlocksSet,
-        OpenNoteScreeningPolicySet: events::OpenNoteScreeningPolicySet,
     }
 
     #[constructor]
     pub(crate) fn constructor(
-        ref self: ContractState,
-        governance_admin: ContractAddress,
-        auditor_public_key: felt252,
-        screener_public_key: felt252,
-        proof_validity_blocks: u64,
+        ref self: ContractState, governance_admin: ContractAddress, proof_validity_blocks: u64,
     ) {
         self.common_roles.initialize(:governance_admin);
         self.replaceability.initialize(upgrade_delay: Zero::zero());
-        self._set_auditor_public_key(:auditor_public_key);
-        self._set_screener_public_key(:screener_public_key);
         self._set_proof_validity_blocks(:proof_validity_blocks);
     }
 
@@ -323,17 +301,9 @@ pub mod Privacy {
             input: SetViewingKeyInput,
         ) -> Array<ServerAction> {
             input.assert_valid();
-            let SetViewingKeyInput { random } = input;
 
             // Derive the public key from the private key.
             let user_public_key = derive_public_key(private_key: user_private_key);
-
-            // Encrypt the private key for the auditor.
-            let enc_private_key = encrypt_private_key(
-                ephemeral_secret: random,
-                auditor_public_key: self.auditor_public_key.read(),
-                private_key: user_private_key,
-            );
 
             array![
                 to_write_once_action(
@@ -342,15 +312,9 @@ pub mod Privacy {
                     ),
                     value: user_public_key,
                 ),
-                to_write_once_action(
-                    storage_address: storage_path_to_felt252(
-                        path: self.enc_private_key.entry(user_addr),
-                    ),
-                    value: enc_private_key,
-                ),
                 ServerAction::EmitViewingKeySet(
                     events::ViewingKeySet {
-                        user_addr, public_key: user_public_key, enc_private_key,
+                        user_addr, public_key: user_public_key, enc_private_key: Default::default(),
                     },
                 ),
             ]
@@ -511,21 +475,16 @@ pub mod Privacy {
             ref token_balances: TokenBalances,
         ) -> Array<ServerAction> {
             input.assert_valid();
-            let WithdrawInput { to_addr, token, amount, random } = input;
+            let WithdrawInput { to_addr, token, amount, random: _ } = input;
 
             token_balances.subtract_balance(:token, :amount);
-
-            // Encrypt the user address for the auditor.
-            let enc_user_addr = encrypt_user_addr(
-                ephemeral_secret: random,
-                auditor_public_key: self.auditor_public_key.read(),
-                :user_addr,
-            );
 
             array![
                 ServerAction::TransferTo(TransferToInput { to_addr, token, amount }),
                 ServerAction::EmitWithdrawal(
-                    events::Withdrawal { enc_user_addr, to_addr, token, amount },
+                    events::Withdrawal {
+                        enc_user_addr: Default::default(), to_addr, token, amount
+                    },
                 ),
             ]
         }
@@ -681,7 +640,7 @@ pub mod Privacy {
         ) -> Array<ServerAction> {
             input.assert_valid();
             let CreateOpenNoteInput {
-                recipient_addr, recipient_public_key, token, index, random,
+                recipient_addr, recipient_public_key, token, index, random: _,
             } = input;
 
             // Validate and compute note values.
@@ -698,17 +657,12 @@ pub mod Privacy {
             let note = open_note(:token);
             assert(note.packed_value.is_non_zero(), internal_errors::ZERO_NOTE_VALUE);
 
-            // Encrypt the recipient address for the auditor.
-            let enc_recipient_addr = encrypt_user_addr(
-                ephemeral_secret: random,
-                auditor_public_key: self.auditor_public_key.read(),
-                user_addr: recipient_addr,
-            );
-
             array![
                 to_write_once_action(:storage_address, value: note),
                 ServerAction::EmitOpenNoteCreated(
-                    events::OpenNoteCreated { enc_recipient_addr, token, note_id },
+                    events::OpenNoteCreated {
+                        enc_recipient_addr: Default::default(), token, note_id
+                    },
                 ),
             ]
         }
@@ -781,24 +735,12 @@ pub mod Privacy {
 
     #[abi(embed_v0)]
     pub impl ServerImpl of IServer<ContractState> {
-        fn apply_actions(
-            ref self: ContractState,
-            actions: Span<ServerAction>,
-            screening: Option<ScreeningAttestation>,
-        ) {
+        fn apply_actions(ref self: ContractState, actions: Span<ServerAction>) {
             self.reentrancy_guard.start();
             self.pausable.assert_not_paused();
             self.validate_proof(:actions);
             self.collect_fee();
-            if let Some(screening_subject) = self._apply_actions(:actions) {
-                // The actions require screening.
-                self
-                    ._verify_screening(
-                        screening.expect(errors::SCREENING_REQUIRED), :screening_subject,
-                    );
-            } else {
-                assert(screening.is_none(), errors::UNEXPECTED_SCREENING);
-            }
+            self._apply_actions(:actions);
             self.reentrancy_guard.end();
         }
     }
@@ -855,33 +797,18 @@ pub mod Privacy {
             }
         }
 
-        /// Applies all server actions and returns the tx's screening subject: the address its
-        /// screening attestation must cover, or `None` when nothing in the tx requires screening.
-        ///
-        /// A regular-pool deposit (`TransferFrom`) requires screening of its depositor
-        /// (`from_addr`). At most one address per tx may be a screening subject
-        /// (`MULTIPLE_SCREENING_SUBJECTS`).
-        fn _apply_actions(
-            ref self: ContractState, actions: Span<ServerAction>,
-        ) -> Option<ContractAddress> {
+        fn _apply_actions(ref self: ContractState, actions: Span<ServerAction>) {
             let mut undeposited_open_notes: usize = Zero::zero();
-            let mut screening_subject: Option<ContractAddress> = None;
             for action in actions {
                 match *action {
                     ServerAction::WriteOnce(input) => self._apply_write_once(:input),
                     ServerAction::Append(input) => self._apply_append(:input),
-                    ServerAction::TransferFrom(input) => {
-                        unify_address(ref screening_subject, reference: input.from_addr);
-                        self._apply_transfer_from(:input);
-                    },
+                    ServerAction::TransferFrom(input) => self._apply_transfer_from(:input),
                     ServerAction::TransferTo(input) => self._apply_transfer_to(:input),
                     ServerAction::Invoke(input) => {
                         self
                             ._apply_invoke_and_deposits(
-                                :input,
-                                selector: INVOKE_SELECTOR,
-                                ref :undeposited_open_notes,
-                                ref :screening_subject,
+                                :input, selector: INVOKE_SELECTOR, ref :undeposited_open_notes,
                             );
                     },
                     ServerAction::InvokeWithComputation(input) => {
@@ -890,7 +817,6 @@ pub mod Privacy {
                                 :input,
                                 selector: INVOKE_WITH_COMPUTATION_SELECTOR,
                                 ref :undeposited_open_notes,
-                                ref :screening_subject,
                             );
                     },
                     ServerAction::EmitViewingKeySet(event) => self.emit(event),
@@ -905,41 +831,6 @@ pub mod Privacy {
                 };
             }
             assert(undeposited_open_notes == Zero::zero(), errors::UNDEPOSITED_OPEN_NOTES);
-            screening_subject
-        }
-
-        /// Verifies the tx's screening attestation: it must be fresh (not older than
-        /// `DEPOSITOR_VALIDATION_MAX_AGE`, and not dated more than
-        /// `DEPOSITOR_VALIDATION_MAX_FUTURE`
-        /// ahead of `now` to tolerate clock skew) and signed by the configured screener over
-        /// `screening_subject`, the address the applied actions require screening for. The
-        /// screening subject is proof-bound because it is derived from the proven actions.
-        ///
-        /// The signed message's address field is named `depositor`, and carries the required
-        /// screening subject — which is the depositor's address only when a deposit is what
-        /// requires the screening.
-        fn _verify_screening(
-            self: @ContractState,
-            attestation: ScreeningAttestation,
-            screening_subject: ContractAddress,
-        ) {
-            let now = get_block_timestamp();
-            assert(
-                attestation.issued_at <= now + DEPOSITOR_VALIDATION_MAX_FUTURE,
-                errors::SCREENING_FUTURE_DATED,
-            );
-            assert(
-                now <= attestation.issued_at + DEPOSITOR_VALIDATION_MAX_AGE,
-                errors::SCREENING_EXPIRED,
-            );
-            assert(
-                is_screening_attestation_valid(
-                    depositor: screening_subject,
-                    :attestation,
-                    signer_public_key: self.screener_public_key.read(),
-                ),
-                errors::SCREENING_INVALID_SIGNATURE,
-            );
         }
 
         fn _apply_write_once(ref self: ContractState, input: WriteOnceInput) {
@@ -982,18 +873,13 @@ pub mod Privacy {
 
         /// Executes the external invoke on `contract_address` with `selector`, emits an
         /// [`ExternalContractInvoked`](events::ExternalContractInvoked) event, and deposits the
-        /// returned open notes. The return data is the deposits, optionally followed by the
-        /// addresses they are associated with; under a `Delegated` policy those addresses are
-        /// screened regardless of invoke kind, falling back to `contract_address` itself when
-        /// none follow the deposits. Whatever follows the deposits must be a well-formed address
-        /// span. `selector` distinguishes a plain invoke from a compute-and-invoke; calldata is
-        /// intentionally not emitted, as it is already visible in the public call trace.
+        /// returned open notes. A legacy trailing address span, if present, is validated but
+        /// not used. Calldata is already visible in the public call trace.
         fn _apply_invoke_and_deposits(
             ref self: ContractState,
             input: InvokeInput,
             selector: felt252,
             ref undeposited_open_notes: usize,
-            ref screening_subject: Option<ContractAddress>,
         ) {
             let InvokeInput { contract_address, calldata } = input;
             let return_data = call_contract_syscall(
@@ -1002,29 +888,10 @@ pub mod Privacy {
                 .unwrap_syscall();
             self.emit(events::ExternalContractInvoked { contract_address, selector });
 
-            let (deposits, associated_addresses) = deserialize_invoke_return_data(return_data);
+            let (deposits, _) = deserialize_invoke_return_data(return_data);
 
             // Apply deposits to open notes returned by Invoke. `contract_address` is the depositor.
-            // Screening, if required, has its subject defined by the depositor's screening policy.
             if !deposits.is_empty() {
-                match self.open_note_depositor_screening_policies.read(contract_address) {
-                    OpenNoteScreeningPolicy::Required => unify_address(
-                        ref screening_subject, reference: contract_address,
-                    ),
-                    OpenNoteScreeningPolicy::Exempt => {},
-                    OpenNoteScreeningPolicy::Delegated => {
-                        if let Some(associated_addresses) = associated_addresses {
-                            assert(!associated_addresses.is_empty(), errors::NO_ASSOCIATED_ADDRESS);
-                            for associated_address in associated_addresses {
-                                unify_address(
-                                    ref screening_subject, reference: *associated_address,
-                                );
-                            }
-                        } else {
-                            unify_address(ref screening_subject, reference: contract_address);
-                        }
-                    },
-                }
                 for deposit in deposits {
                     self._deposit_to_open_note(depositor: contract_address, deposit: *deposit);
                 }
@@ -1112,15 +979,7 @@ pub mod Privacy {
         }
 
         fn get_enc_private_key(self: @ContractState, user_addr: ContractAddress) -> EncPrivateKey {
-            self.enc_private_key.read(user_addr)
-        }
-
-        fn get_auditor_public_key(self: @ContractState) -> felt252 {
-            self.auditor_public_key.read()
-        }
-
-        fn get_screener_public_key(self: @ContractState) -> felt252 {
-            self.screener_public_key.read()
+            Default::default()
         }
 
         fn get_version(self: @ContractState) -> felt252 {
@@ -1138,26 +997,10 @@ pub mod Privacy {
         fn get_proof_validity_blocks(self: @ContractState) -> u64 {
             self.proof_validity_blocks.read()
         }
-
-        fn get_open_note_screening_policy(
-            self: @ContractState, depositor: ContractAddress,
-        ) -> OpenNoteScreeningPolicy {
-            self.open_note_depositor_screening_policies.read(depositor)
-        }
     }
 
     #[abi(embed_v0)]
     pub impl AdminImpl of IAdmin<ContractState> {
-        fn set_auditor_public_key(ref self: ContractState, auditor_public_key: felt252) {
-            self.common_roles.only_security_governor();
-            self._set_auditor_public_key(:auditor_public_key);
-        }
-
-        fn set_screener_public_key(ref self: ContractState, screener_public_key: felt252) {
-            self.common_roles.only_security_governor();
-            self._set_screener_public_key(:screener_public_key);
-        }
-
         fn set_fee_amount(ref self: ContractState, fee_amount: u128) {
             self.common_roles.only_app_governor();
             if fee_amount.is_non_zero() {
@@ -1180,39 +1023,10 @@ pub mod Privacy {
             self.common_roles.only_app_governor();
             self._set_proof_validity_blocks(:proof_validity_blocks);
         }
-
-        fn set_open_note_screening_policy(
-            ref self: ContractState, depositor: ContractAddress, policy: OpenNoteScreeningPolicy,
-        ) {
-            self.common_roles.only_app_governor();
-            assert(depositor.is_non_zero(), errors::ZERO_CONTRACT_ADDRESS);
-            self.open_note_depositor_screening_policies.entry(depositor).write(policy);
-            self.emit(events::OpenNoteScreeningPolicySet { depositor, policy });
-        }
     }
 
     #[generate_trait]
     impl AdminInternalImpl of AdminInternalTrait {
-        fn _set_auditor_public_key(ref self: ContractState, auditor_public_key: felt252) {
-            assert(auditor_public_key.is_non_zero(), errors::ZERO_AUDITOR_PUBLIC_KEY);
-            assert(
-                EcPointTrait::new_from_x(x: auditor_public_key).is_some(),
-                errors::INVALID_AUDITOR_PUBLIC_KEY,
-            );
-            self.auditor_public_key.write(auditor_public_key);
-            self.emit(events::AuditorPublicKeySet { auditor_public_key });
-        }
-
-        fn _set_screener_public_key(ref self: ContractState, screener_public_key: felt252) {
-            assert(screener_public_key.is_non_zero(), errors::INVALID_PUBLIC_KEY);
-            assert(
-                EcPointTrait::new_from_x(x: screener_public_key).is_some(),
-                errors::INVALID_PUBLIC_KEY,
-            );
-            self.screener_public_key.write(screener_public_key);
-            self.emit(events::ScreenerPublicKeySet { screener_public_key });
-        }
-
         fn _set_proof_validity_blocks(ref self: ContractState, proof_validity_blocks: u64) {
             assert(proof_validity_blocks.is_non_zero(), errors::ZERO_PROOF_VALIDITY_BLOCKS);
             self.proof_validity_blocks.write(proof_validity_blocks);

@@ -13,8 +13,7 @@ import { hash } from "starknet";
 import {
   Devnet,
   createDevnetTestEnv,
-  createUnattestedAliceTransfers,
-  exemptOpenNoteDepositor,
+  compute_note_id,
   type DevnetTestEnv,
 } from "../src/testing/index.js";
 import { SimplePrivateTransfersImpl } from "../src/simple-private-transfers.js";
@@ -36,6 +35,63 @@ const MOCK_EXECUTOR_COMPILED = join(
   __dirname,
   "../../target/dev/privacy_MockSwapExecutor.compiled_contract_class.json"
 );
+
+// Isolated from the multi-operation suite below: run with npm run test:deposit-local.
+// Devnet accepts simulated proof facts (--proof-mode none); this is not a STARK proof.
+it("deposits 100 base units to self on a disposable devnet with a mock prover", async () => {
+  const devnet = new Devnet();
+  try {
+    const { env, transfers } = await createDevnetTestEnv(devnet);
+    const { privacy, strk, alice, node } = env;
+    const amount = 100n;
+    const poolBalance = async () => {
+      const [low, high] = await node.callContract({
+        contractAddress: strk,
+        entrypoint: "balanceOf",
+        calldata: [privacy.address],
+      });
+      return BigInt(low) + (BigInt(high) << 128n);
+    };
+    const balanceBefore = await poolBalance();
+    const approval = await alice.execute({
+      contractAddress: strk,
+      entrypoint: "approve",
+      calldata: [privacy.address, amount, 0n],
+    });
+    expect((await node.waitForTransaction(approval.transaction_hash)).isSuccess()).toBe(true);
+
+    const { callAndProof } = await transfers.alice
+      .build({ autoRegister: true, autoSetup: true })
+      .with(strk)
+      .deposit({ amount })
+      .surplusTo(alice.address)
+      .execute();
+    expect(callAndProof.call.entrypoint).toBe("apply_actions");
+    expect(callAndProof.call.calldata).toEqual(callAndProof.proof.output.slice(1));
+    expect(callAndProof.proof.proofFacts.length).toBeGreaterThan(0);
+    const receipt = await devnet.executeOutside(callAndProof);
+    if (!receipt.isSuccess()) throw new Error("Self-deposit did not succeed");
+    const balanceAfter = await poolBalance();
+    expect(balanceAfter - balanceBefore).toBe(amount);
+
+    const notes = (await transfers.alice.discoverNotes()).notes.get(strk) ?? [];
+    expect(notes.length).toBe(1);
+    const [note] = notes;
+    expect(note.open).toBe(false);
+    expect(note.amount).toBe(amount);
+    expect(BigInt(note.sender)).toBe(BigInt(alice.address));
+    const noteId = compute_note_id(note.witness.channelKey, BigInt(strk), 0);
+    expect(BigInt(note.id)).toBe(noteId);
+    const stored = await privacy.get_note(noteId);
+    expect(BigInt(stored.packed_value) >> 128n).toBeGreaterThan(1n);
+    // Only public receipt/storage identifiers; never log the witness or the signed invocation.
+    console.info(
+      `Local mock-proof deposit: tx=${receipt.transaction_hash} note=0x${noteId.toString(16)} poolBalance=${balanceAfter}`
+    );
+  } finally {
+    await devnet.cleanup();
+  }
+}, 120000);
 
 describe("Devnet Integration", () => {
   let devnet: Devnet;
@@ -145,36 +201,6 @@ describe("Devnet Integration", () => {
     expect(channels!.get(env.bob.address)?.tokens.get(env.strk)?.noteNonce).toBe(1);
   });
 
-  it("rejects an un-attested deposit on the screening pool", async () => {
-    const { env } = testEnv;
-
-    // alice is registered and set up by the deposit test above. An un-attested
-    // client sends a trailing `Option::None`, but the screening pool requires
-    // an attestation for every deposit, so the deposit must revert. This is
-    // the safety property: an un-attested deposit cannot slip through.
-    await env.alice.execute({
-      contractAddress: env.strk,
-      entrypoint: "approve",
-      calldata: [env.privacy.address, 100n, 0n],
-    });
-
-    const unattestedAlice = createUnattestedAliceTransfers(env);
-    const { callAndProof } = await unattestedAlice
-      .build({
-        autoRegister: false,
-        autoSetup: false,
-        autoDiscover: { notes: "refresh", channels: "refresh" },
-      })
-      .with(env.strk)
-      .deposit({ amount: 100n })
-      .surplusTo(env.alice.address)
-      .execute();
-
-    // executeOutside throws on an on-chain revert rather than returning a
-    // reverted receipt. The pool rejects the deposit with SCREENING_REQUIRED.
-    await expect(devnet.executeOutside(callAndProof)).rejects.toThrow(/SCREENING_REQUIRED/);
-  });
-
   it("should swap STRK to ETH through Cairo mock executor and create open note", async () => {
     const { env, transfers } = testEnv;
     const depositAmount = 100n;
@@ -216,9 +242,6 @@ describe("Devnet Integration", () => {
       salt: "0x102",
     });
     const mockExecutorAddress = mockExecutorDeploy.contract_address;
-
-    // The executor funds the open note, so the pool screens it unless it is listed exempt.
-    await exemptOpenNoteDepositor(env.admin, env.node, env.privacy.address, mockExecutorAddress);
 
     await env.admin.execute({
       contractAddress: env.eth,

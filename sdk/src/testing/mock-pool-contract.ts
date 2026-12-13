@@ -31,8 +31,6 @@ import type {
 import { AdvancedMap, AddressMap } from "../utils/maps.js";
 import { assert, isOpen } from "../utils/validation.js";
 import type { MockContracts, MockContract } from "./contracts.js";
-import { SCREENING_SIGNER_PUBLIC_KEY } from "./screening-signer.js";
-import { CairoCustomEnum } from "starknet";
 import {
   compute_channel_key,
   compute_channel_marker,
@@ -175,16 +173,6 @@ export class MockPoolContract implements MockContract, PoolContractInterface {
     return { auditor_public_key: 0n, ephemeral_pubkey: 0n, enc_private_key: 0n };
   }
 
-  get_auditor_public_key(): bigint {
-    // Mock returns dummy auditor key
-    return 1n;
-  }
-
-  get_screener_public_key(): bigint {
-    // The key whose private half the signing mock proof provider attests with.
-    return SCREENING_SIGNER_PUBLIC_KEY;
-  }
-
   get_version(): bigint {
     // The mock is not a versioned deployment, so it reports no version.
     return 0n;
@@ -200,15 +188,6 @@ export class MockPoolContract implements MockContract, PoolContractInterface {
 
   get_proof_validity_blocks(): bigint | number {
     return 450n;
-  }
-
-  get_open_note_screening_policy(_depositor: StarknetAddressBigint): CairoCustomEnum {
-    // The mock lists no depositor, so every one reads back the default policy.
-    return new CairoCustomEnum({
-      Required: {},
-      Exempt: undefined,
-      Delegated: undefined,
-    });
   }
 
   // ============ Helper Methods for Discovery ============
@@ -326,16 +305,10 @@ export class MockPoolContract implements MockContract, PoolContractInterface {
     return serverActions;
   }
 
-  /**
-   * Apply server actions to mutate state.
-   *
-   * Mirrors the on-chain calldata shape: the action span is followed by a
-   * Serde-encoded Option<ScreeningAttestation> — [0x1] when absent,
-   * [0x0, issued_at, sig_r, sig_s] when present (Cairo's Option Serde:
-   * Some=0, None=1).
-   */
+  /** Apply the action span, with no trailing calldata. */
   apply_actions(calldata: string[]): void {
     const actionCount = this.serverActions.length;
+    assert(calldata.length === actionCount, () => "Unexpected apply_actions calldata length");
     for (let i = 0; i < actionCount; i++) {
       assert(
         this.serverActions[i].type == calldata[i],
@@ -344,14 +317,6 @@ export class MockPoolContract implements MockContract, PoolContractInterface {
       this.serverActions[i].apply();
     }
     this.serverActions = [];
-
-    const screeningSuffix = calldata.slice(actionCount);
-    const isNoneAttestation = screeningSuffix.length == 1 && screeningSuffix[0] == "0x1";
-    const isSomeAttestation = screeningSuffix.length == 4 && screeningSuffix[0] == "0x0";
-    assert(
-      isNoneAttestation || isSomeAttestation,
-      () => `Malformed screening attestation suffix: [${screeningSuffix.join(", ")}]`
-    );
   }
 
   /**

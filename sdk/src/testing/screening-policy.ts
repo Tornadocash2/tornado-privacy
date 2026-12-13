@@ -1,14 +1,10 @@
 import { CairoCustomEnum, CallData } from "starknet";
-import type { Account, Calldata, RpcProvider } from "starknet";
-import { PrivacyPoolABI } from "../internal/abi.js";
+import type { Account, RpcProvider } from "starknet";
 
 const POLICY_TYPE = "privacy::objects::OpenNoteScreeningPolicy";
 
-/** The pool's policy variant names, as the committed ABI declares them. */
-type OpenNoteScreeningPolicy = Extract<
-  (typeof PrivacyPoolABI)[number],
-  { name: typeof POLICY_TYPE }
->["variants"][number]["name"];
+/** Upstream screened-pool helpers only. The minimal-pool ABI has no policy entry points. */
+type OpenNoteScreeningPolicy = "Required" | "Exempt" | "Delegated";
 
 /**
  * `Role::AppRoleAdmin` and `Role::AppGovernor`, as the chain expects them.
@@ -65,6 +61,7 @@ async function setOpenNoteScreeningPolicy(
   depositor: string,
   policy: OpenNoteScreeningPolicy
 ): Promise<void> {
+  const codec = new CallData((await provider.getClassAt(poolAddress)).abi);
   const { transaction_hash } = await admin.execute([
     {
       contractAddress: poolAddress,
@@ -79,21 +76,16 @@ async function setOpenNoteScreeningPolicy(
     {
       contractAddress: poolAddress,
       entrypoint: "set_open_note_screening_policy",
-      calldata: screeningPolicyCalldata(depositor, policy),
+      calldata: codec.compile("set_open_note_screening_policy", [
+        depositor,
+        new CairoCustomEnum({ [policy]: {} }),
+      ]),
     },
   ]);
   const receipt = await provider.waitForTransaction(transaction_hash);
   if (!receipt.isSuccess()) {
     throw new Error(`Failed to set the policy for ${depositor}: ${transaction_hash}`);
   }
-}
-
-/** The calldata entries listing `depositor` under `policy`, compiled through the committed ABI. */
-function screeningPolicyCalldata(depositor: string, policy: OpenNoteScreeningPolicy): Calldata {
-  return new CallData(PrivacyPoolABI).compile("set_open_note_screening_policy", [
-    depositor,
-    new CairoCustomEnum({ [policy]: {} }),
-  ]);
 }
 
 /**
@@ -113,10 +105,8 @@ export async function openNoteScreeningPolicyOf(
     entrypoint: "get_open_note_screening_policy",
     calldata: [depositor],
   });
-  const decoded = new CallData(PrivacyPoolABI).decodeParameters(
-    POLICY_TYPE,
-    felts as string[]
-  ) as CairoCustomEnum;
+  const codec = new CallData((await provider.getClassAt(poolAddress)).abi);
+  const decoded = codec.decodeParameters(POLICY_TYPE, felts as string[]) as CairoCustomEnum;
   // `decodeParameters` rejects an index the enum does not have, so the name is one of its variants.
   return decoded.activeVariant() as OpenNoteScreeningPolicy;
 }

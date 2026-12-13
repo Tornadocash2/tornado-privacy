@@ -683,34 +683,6 @@ export const PrivacyPoolABI = [
     "interface_name": "privacy::interface::IServer"
   },
   {
-    "type": "struct",
-    "name": "privacy::snip12::ScreeningAttestation",
-    "members": [
-      {
-        "name": "issued_at",
-        "type": "core::integer::u64"
-      },
-      {
-        "name": "signature",
-        "type": "(core::felt252, core::felt252)"
-      }
-    ]
-  },
-  {
-    "type": "enum",
-    "name": "core::option::Option::<privacy::snip12::ScreeningAttestation>",
-    "variants": [
-      {
-        "name": "Some",
-        "type": "privacy::snip12::ScreeningAttestation"
-      },
-      {
-        "name": "None",
-        "type": "()"
-      }
-    ]
-  },
-  {
     "type": "interface",
     "name": "privacy::interface::IServer",
     "items": [
@@ -721,10 +693,6 @@ export const PrivacyPoolABI = [
           {
             "name": "actions",
             "type": "core::array::Span::<privacy::actions::ServerAction>"
-          },
-          {
-            "name": "screening",
-            "type": "core::option::Option::<privacy::snip12::ScreeningAttestation>"
           }
         ],
         "outputs": [],
@@ -790,24 +758,6 @@ export const PrivacyPoolABI = [
       {
         "name": "token",
         "type": "core::starknet::contract_address::ContractAddress"
-      }
-    ]
-  },
-  {
-    "type": "enum",
-    "name": "privacy::objects::OpenNoteScreeningPolicy",
-    "variants": [
-      {
-        "name": "Required",
-        "type": "()"
-      },
-      {
-        "name": "Exempt",
-        "type": "()"
-      },
-      {
-        "name": "Delegated",
-        "type": "()"
       }
     ]
   },
@@ -981,28 +931,6 @@ export const PrivacyPoolABI = [
       },
       {
         "type": "function",
-        "name": "get_auditor_public_key",
-        "inputs": [],
-        "outputs": [
-          {
-            "type": "core::felt252"
-          }
-        ],
-        "state_mutability": "view"
-      },
-      {
-        "type": "function",
-        "name": "get_screener_public_key",
-        "inputs": [],
-        "outputs": [
-          {
-            "type": "core::felt252"
-          }
-        ],
-        "state_mutability": "view"
-      },
-      {
-        "type": "function",
         "name": "get_version",
         "inputs": [],
         "outputs": [
@@ -1044,22 +972,6 @@ export const PrivacyPoolABI = [
           }
         ],
         "state_mutability": "view"
-      },
-      {
-        "type": "function",
-        "name": "get_open_note_screening_policy",
-        "inputs": [
-          {
-            "name": "depositor",
-            "type": "core::starknet::contract_address::ContractAddress"
-          }
-        ],
-        "outputs": [
-          {
-            "type": "privacy::objects::OpenNoteScreeningPolicy"
-          }
-        ],
-        "state_mutability": "view"
       }
     ]
   },
@@ -1072,30 +984,6 @@ export const PrivacyPoolABI = [
     "type": "interface",
     "name": "privacy::interface::IAdmin",
     "items": [
-      {
-        "type": "function",
-        "name": "set_auditor_public_key",
-        "inputs": [
-          {
-            "name": "auditor_public_key",
-            "type": "core::felt252"
-          }
-        ],
-        "outputs": [],
-        "state_mutability": "external"
-      },
-      {
-        "type": "function",
-        "name": "set_screener_public_key",
-        "inputs": [
-          {
-            "name": "screener_public_key",
-            "type": "core::felt252"
-          }
-        ],
-        "outputs": [],
-        "state_mutability": "external"
-      },
       {
         "type": "function",
         "name": "set_fee_amount",
@@ -1127,22 +1015,6 @@ export const PrivacyPoolABI = [
           {
             "name": "proof_validity_blocks",
             "type": "core::integer::u64"
-          }
-        ],
-        "outputs": [],
-        "state_mutability": "external"
-      },
-      {
-        "type": "function",
-        "name": "set_open_note_screening_policy",
-        "inputs": [
-          {
-            "name": "depositor",
-            "type": "core::starknet::contract_address::ContractAddress"
-          },
-          {
-            "name": "policy",
-            "type": "privacy::objects::OpenNoteScreeningPolicy"
           }
         ],
         "outputs": [],
@@ -1496,14 +1368,6 @@ export const PrivacyPoolABI = [
         "type": "core::starknet::contract_address::ContractAddress"
       },
       {
-        "name": "auditor_public_key",
-        "type": "core::felt252"
-      },
-      {
-        "name": "screener_public_key",
-        "type": "core::felt252"
-      },
-      {
         "name": "proof_validity_blocks",
         "type": "core::integer::u64"
       }
@@ -1836,30 +1700,6 @@ export const PrivacyPoolABI = [
   },
   {
     "type": "event",
-    "name": "privacy::events::AuditorPublicKeySet",
-    "kind": "struct",
-    "members": [
-      {
-        "name": "auditor_public_key",
-        "type": "core::felt252",
-        "kind": "data"
-      }
-    ]
-  },
-  {
-    "type": "event",
-    "name": "privacy::events::ScreenerPublicKeySet",
-    "kind": "struct",
-    "members": [
-      {
-        "name": "screener_public_key",
-        "type": "core::felt252",
-        "kind": "data"
-      }
-    ]
-  },
-  {
-    "type": "event",
     "name": "privacy::events::OpenNoteCreated",
     "kind": "struct",
     "members": [
@@ -1991,23 +1831,6 @@ export const PrivacyPoolABI = [
   },
   {
     "type": "event",
-    "name": "privacy::events::OpenNoteScreeningPolicySet",
-    "kind": "struct",
-    "members": [
-      {
-        "name": "depositor",
-        "type": "core::starknet::contract_address::ContractAddress",
-        "kind": "key"
-      },
-      {
-        "name": "policy",
-        "type": "privacy::objects::OpenNoteScreeningPolicy",
-        "kind": "data"
-      }
-    ]
-  },
-  {
-    "type": "event",
     "name": "privacy::privacy::Privacy::Event",
     "kind": "enum",
     "variants": [
@@ -2057,16 +1880,6 @@ export const PrivacyPoolABI = [
         "kind": "nested"
       },
       {
-        "name": "AuditorPublicKeySet",
-        "type": "privacy::events::AuditorPublicKeySet",
-        "kind": "nested"
-      },
-      {
-        "name": "ScreenerPublicKeySet",
-        "type": "privacy::events::ScreenerPublicKeySet",
-        "kind": "nested"
-      },
-      {
         "name": "OpenNoteCreated",
         "type": "privacy::events::OpenNoteCreated",
         "kind": "nested"
@@ -2104,11 +1917,6 @@ export const PrivacyPoolABI = [
       {
         "name": "ProofValidityBlocksSet",
         "type": "privacy::events::ProofValidityBlocksSet",
-        "kind": "nested"
-      },
-      {
-        "name": "OpenNoteScreeningPolicySet",
-        "type": "privacy::events::OpenNoteScreeningPolicySet",
         "kind": "nested"
       }
     ]

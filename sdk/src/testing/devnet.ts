@@ -25,8 +25,6 @@ import { TracingRpcProvider } from "./tracing-provider.js";
 import type { CallAndProof, PrivateTransfersInterface } from "../interfaces.js";
 import { createPrivateTransfers } from "../factory.js";
 import { CallMockProofProvider } from "../internal/mock-proving.js";
-import { ScreeningCallMockProofProvider } from "./screening-mock-proving.js";
-import { SCREENING_SIGNER_PUBLIC_KEY } from "./screening-signer.js";
 import {
   ContractDiscoveryProvider,
   type DiscoveryOptions,
@@ -119,8 +117,11 @@ export class Devnet {
    * Initialize the devnet environment and deploy all contracts
    */
   async initialize(): Promise<DevnetEnvironment> {
-    // Build devnet args
+    // Do not silently inherit a fork RPC for a disposable local test.
+    if (process.env.FORK_NETWORK) throw new Error("Unset FORK_NETWORK to run local devnet tests");
     const devnetArgs = [
+      "--host",
+      "127.0.0.1",
       "--lite-mode",
       "--seed",
       "42", // Use a seed for reproducible predeployed accounts
@@ -136,8 +137,6 @@ export class Devnet {
       "1",
       "--gas-price-fri",
       "1",
-      "--dump-on",
-      "request", // Enable devnet_dump RPC (no-op unless explicitly called)
       "--chain-id",
       DEVNET_CHAIN_ID,
       "--proof-mode",
@@ -150,6 +149,7 @@ export class Devnet {
     const starknetDevnetClass = await loadStarknetDevnet();
     this.devnet = await starknetDevnetClass.spawnInstalled({
       args: devnetArgs,
+      stdout: "ignore", // Devnet prints the predeployed account keys on startup.
       keepAlive: true,
     });
 
@@ -339,17 +339,11 @@ export class Devnet {
     debugLog("devnet", "setup", "class hash:", classHash);
 
     // Deploy the contract
-    // Constructor params: governance_admin, auditor_public_key, screener_public_key, proof_validity_blocks
     const deployResponse = await deployer.deployContract(
       {
         classHash,
         constructorCalldata: [
           deployer.address, // governance_admin
-          "0x1", // auditor_public_key (dummy value)
-          // screener_public_key: verifies deposit screening attestations. The
-          // canonical test screener key, so the signing mock provider's
-          // attestations validate on-chain.
-          "0x" + SCREENING_SIGNER_PUBLIC_KEY.toString(16),
           "450", // proof_validity_blocks (~15 min at 2s/block)
         ],
         salt: "0x0", // Deterministic salt for reproducible contract address
@@ -495,20 +489,13 @@ export async function createDevnetTestEnv(
   const env = await devnet.initialize();
   const chainId = env.chainId;
 
-  // The pool screens deposits, so use a proving provider that signs each deposit's attestation
-  // with the screener key the pool was deployed with.
+  // Devnet-only mock proofs: signed invocations run the pool's __execute__ signature check.
   const transfers = {
-    alice: createPrivateTransfers({
-      account: env.alice,
-      viewingKeyProvider: { getViewingKey: async () => toBigInt("0xA11CE") },
-      provingProvider: new ScreeningCallMockProofProvider(env.node, chainId),
-      discoveryProvider: new ContractDiscoveryProvider(env.privacy, config?.discoveryOptions),
-      poolContractAddress: env.privacy.address,
-    }),
+    alice: createUnattestedAliceTransfers(env, config?.discoveryOptions),
     bob: createPrivateTransfers({
       account: env.bob,
       viewingKeyProvider: { getViewingKey: async () => toBigInt("0xB0B") },
-      provingProvider: new ScreeningCallMockProofProvider(env.node, chainId),
+      provingProvider: new CallMockProofProvider(env.node, chainId),
       discoveryProvider: new ContractDiscoveryProvider(env.privacy, config?.discoveryOptions),
       poolContractAddress: env.privacy.address,
     }),
@@ -517,19 +504,16 @@ export async function createDevnetTestEnv(
   return { devnet, env, transfers };
 }
 
-/**
- * A transfers object for `env.alice` whose proving provider never produces a screening attestation,
- * so a deposit goes out with a trailing `Option::None`. The pool requires an attestation for every
- * deposit, so such a deposit is expected to revert; this is used to assert an un-attested deposit
- * cannot slip through. It shares alice's account and viewing key, so register/setup performed by
- * the screening transfers apply to it too.
- */
-export function createUnattestedAliceTransfers(env: DevnetEnvironment): PrivateTransfersInterface {
+/** A mock-proved Alice client; the minimal pool does not take a screening attestation. */
+export function createUnattestedAliceTransfers(
+  env: DevnetEnvironment,
+  discoveryOptions?: DiscoveryOptions
+): PrivateTransfersInterface {
   return createPrivateTransfers({
     account: env.alice,
     viewingKeyProvider: { getViewingKey: async () => toBigInt("0xA11CE") },
     provingProvider: new CallMockProofProvider(env.node, env.chainId),
-    discoveryProvider: new ContractDiscoveryProvider(env.privacy),
+    discoveryProvider: new ContractDiscoveryProvider(env.privacy, discoveryOptions),
     poolContractAddress: env.privacy.address,
   });
 }

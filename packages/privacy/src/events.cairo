@@ -1,4 +1,4 @@
-use privacy::objects::{EncPrivateKey, EncUserAddr, OpenNoteScreeningPolicy};
+use privacy::objects::{EncPrivateKey, EncUserAddr};
 use starknet::ContractAddress;
 
 #[derive(Serde, Copy, Debug, Drop, PartialEq, starknet::Event)]
@@ -9,13 +9,13 @@ pub struct ViewingKeySet {
     /// The public viewing key.
     #[key]
     pub public_key: felt252,
-    /// The encrypted private key.
+    /// Reserved for ABI compatibility; always zero.
     pub enc_private_key: EncPrivateKey,
 }
 
 #[derive(Serde, Copy, Debug, Drop, PartialEq, starknet::Event)]
 pub struct Withdrawal {
-    /// Encrypted address of the withdrawing user. Can be decrypted by the auditor.
+    /// Reserved for ABI compatibility; always zero.
     pub enc_user_addr: EncUserAddr,
     /// The address the funds are withdrawn to.
     #[key]
@@ -40,20 +40,8 @@ pub struct Deposit {
 }
 
 #[derive(Serde, Copy, Debug, Drop, PartialEq, starknet::Event)]
-pub struct AuditorPublicKeySet {
-    /// The auditor public key.
-    pub auditor_public_key: felt252,
-}
-
-#[derive(Serde, Copy, Debug, Drop, PartialEq, starknet::Event)]
-pub struct ScreenerPublicKeySet {
-    /// The screener public key is used to verify depositor screening attestations.
-    pub screener_public_key: felt252,
-}
-
-#[derive(Serde, Copy, Debug, Drop, PartialEq, starknet::Event)]
 pub struct OpenNoteCreated {
-    /// Encrypted recipient address (the note owner). Can be decrypted by the auditor.
+    /// Reserved for ABI compatibility; always zero.
     pub enc_recipient_addr: EncUserAddr,
     /// The token address.
     #[key]
@@ -122,13 +110,4 @@ pub struct FeeCollectorSet {
 pub struct ProofValidityBlocksSet {
     /// The number of blocks that a proof is valid for.
     pub proof_validity_blocks: u64,
-}
-
-#[derive(Serde, Copy, Debug, Drop, PartialEq, starknet::Event)]
-pub struct OpenNoteScreeningPolicySet {
-    /// The open-note depositor address whose screening policy changed.
-    #[key]
-    pub depositor: ContractAddress,
-    /// New screening policy.
-    pub policy: OpenNoteScreeningPolicy,
 }

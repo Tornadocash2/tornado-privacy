@@ -39,9 +39,8 @@ pub struct EncChannelInfo {
     pub enc_sender_addr: felt252,
 }
 
-/// Ciphertext for an ECDH-based encryption of private key.
-/// Used for the auditor to be able to decrypt the private key.
-#[derive(Drop, Serde, starknet::Store, PartialEq, Debug, Copy)]
+/// Legacy event payload. The pool emits the all-zero default.
+#[derive(Drop, Serde, starknet::Store, PartialEq, Debug, Copy, Default)]
 pub(crate) struct EncPrivateKey {
     /// Auditor public key used for encryption.
     pub auditor_public_key: felt252,
@@ -62,9 +61,8 @@ pub struct EncSubchannelInfo {
     pub enc_token: felt252,
 }
 
-/// Ciphertext for an ECDH-based encryption of user address.
-/// Used for the auditor to be able to decrypt the user address when withdrawing.
-#[derive(Drop, Serde, starknet::Store, PartialEq, Debug, Copy)]
+/// Legacy event payload. The pool emits the all-zero default.
+#[derive(Drop, Serde, starknet::Store, PartialEq, Debug, Copy, Default)]
 pub(crate) struct EncUserAddr {
     /// Auditor public key used for encryption.
     pub auditor_public_key: felt252,

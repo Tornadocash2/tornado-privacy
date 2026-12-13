@@ -53,6 +53,7 @@
     "format": "prettier --write src/ tests/ && eslint --fix src/ tests/",
     "test": "vitest run",
     "test:fast": "vitest run --exclude '**/devnet.test.ts' --exclude '**/parallel-discovery.test.ts'",
+    "test:deposit-local": "vitest run --coverage.enabled=false tests/devnet.test.ts -t 'deposits 100 base units to self'",
     "test:devnet": "vitest run --coverage.enabled=false tests/devnet.test.ts",
     "test:browser": "vitest run --browser.enabled --coverage.enabled=false --exclude '**/devnet.test.ts'",
     "test:watch": "vitest watch",

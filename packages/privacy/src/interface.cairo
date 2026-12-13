@@ -1,9 +1,7 @@
 use privacy::actions::{ClientAction, ServerAction};
 use privacy::objects::{
     EncChannelInfo, EncOutgoingChannelInfo, EncPrivateKey, EncSubchannelInfo, Note,
-    OpenNoteScreeningPolicy,
 };
-use privacy::snip12::ScreeningAttestation;
 use starknet::ContractAddress;
 use starknet::account::Call;
 
@@ -278,8 +276,6 @@ pub trait IClient<T> {
     /// **For [`SetViewingKey`](privacy::actions::ClientAction::SetViewingKey) action:**
     /// - [`WriteOnce`](privacy::actions::ServerAction::WriteOnce): Writes the user's public key to
     /// storage.
-    /// - [`WriteOnce`](privacy::actions::ServerAction::WriteOnce): Writes the encrypted private key
-    /// to storage.
     /// - [`EmitViewingKeySet`](privacy::actions::ServerAction::EmitViewingKeySet): Emits a
     /// [`ViewingKeySet`](privacy::events::ViewingKeySet) event.
     ///
@@ -441,12 +437,6 @@ pub trait IServer<T> {
     ///   - [`EmitNoteUsed`](privacy::actions::ServerAction::EmitNoteUsed): Emit a
     ///   [`NoteUsed`](privacy::events::NoteUsed) event.
     ///   - [`Invoke`](privacy::actions::ServerAction::Invoke): Invoke an external contract.
-    /// - `screening` (`Option<`[`ScreeningAttestation`](privacy::snip12::ScreeningAttestation)`>`):
-    /// off-chain authorization for the tx's screening subject. Signed by the configured screener
-    /// over that address (taken from the proven actions — not the caller) and an `issued_at`
-    /// timestamp, so it is bound to the subject and cannot be redirected. Must be
-    /// [`Option::Some`] iff the tx's actions require screening, and [`Option::None`] otherwise
-    /// (e.g. transfers/withdrawals). See the Screening reverts below.
     ///
     /// #### Returns
     /// None
@@ -463,16 +453,6 @@ pub trait IServer<T> {
     /// - For [`Invoke`](privacy::actions::ServerAction::Invoke) actions, the invoked contract must
     /// have an [`INVOKE_SELECTOR`](privacy::utils::constants::INVOKE_SELECTOR) selector for a
     /// method that returns a `Span<`[`OpenNoteDeposit`](privacy::objects::OpenNoteDeposit)`>`.
-    /// - Every address the tx's actions require screening for must be covered by a fresh, valid
-    /// `screening` attestation, and the actions must not require more than one distinct address.
-    /// A regular-pool deposit ([`TransferFrom`](privacy::actions::ServerAction::TransferFrom))
-    /// requires its own depositor.
-    /// - The open-note depositor (the target of the
-    /// [`Invoke`](privacy::actions::ServerAction::Invoke) or
-    /// [`InvokeWithComputation`](privacy::actions::ServerAction::InvokeWithComputation) action
-    /// that funds the deposit) carries an
-    /// [`OpenNoteScreeningPolicy`](privacy::objects::OpenNoteScreeningPolicy) that decides what its
-    /// deposits require.
     ///
     /// #### Events Emitted
     /// Events are emitted based on the server actions in the input:
@@ -528,27 +508,6 @@ pub trait IServer<T> {
     /// - `INSUFFICIENT_ALLOWANCE`: Thrown if the sender has insufficient token allowance (from
     /// ERC20 contract).
     ///
-    /// **Screening errors (for the tx's `screening` attestation):**
-    /// A tx screens at most one address, its screening subject. Two actions raise a requirement: a
-    /// `TransferFrom` requires screening of its `from_addr`, and an Invoke returning deposits
-    /// requires whatever its target's
-    /// [`OpenNoteScreeningPolicy`](privacy::objects::OpenNoteScreeningPolicy) dictates.
-    /// - [`MULTIPLE_SCREENING_SUBJECTS`](privacy::errors::MULTIPLE_SCREENING_SUBJECTS): Thrown if
-    /// the tx's actions require screening of more than one distinct address — two deposits with
-    /// different `from_addr`, a deposit combined with an Invoke whose target requires screening of
-    /// its own address, or a delegated target naming two addresses.
-    /// - [`SCREENING_REQUIRED`](privacy::errors::SCREENING_REQUIRED): Thrown if the tx's actions
-    /// require screening but `screening` is [`Option::None`].
-    /// - [`UNEXPECTED_SCREENING`](privacy::errors::UNEXPECTED_SCREENING): Thrown if `screening` is
-    /// [`Option::Some`] but nothing in the tx requires screening.
-    /// - [`SCREENING_FUTURE_DATED`](privacy::errors::SCREENING_FUTURE_DATED): Thrown if the
-    /// attestation's `issued_at` is in the future.
-    /// - [`SCREENING_EXPIRED`](privacy::errors::SCREENING_EXPIRED): Thrown if the attestation is
-    /// older than the maximum age.
-    /// - [`SCREENING_INVALID_SIGNATURE`](privacy::errors::SCREENING_INVALID_SIGNATURE): Thrown if
-    /// the signature does not verify against the configured screener public key for the screening
-    /// subject.
-    ///
     /// **Errors for [`Invoke`](privacy::actions::ServerAction::Invoke) action:**
     /// - The invoked contract may revert with any error.
     /// - [`INVALID_INVOKE_RETURN_DATA`](privacy::errors::INVALID_INVOKE_RETURN_DATA): Thrown if
@@ -568,18 +527,8 @@ pub trait IServer<T> {
     ///   ERC20 contract).
     ///   - `INSUFFICIENT_ALLOWANCE`: Thrown if the depositor has insufficient token allowance (from
     ///   ERC20 contract).
-    ///   - A target whose policy is `Required` (every unlisted address) makes the Invoke target
-    ///   itself the tx's screening subject; a target that is `Exempt` raises no requirement. See
-    ///   the screening errors above.
-    ///   - A depositor in `Delegated` mode is screened on the addresses returned after its
-    ///   deposits, or on itself when none follow.
-    ///     - [`INVALID_ASSOCIATED_ADDRESSES`](privacy::errors::INVALID_ASSOCIATED_ADDRESSES):
-    ///       Thrown if the data following the deposits is not a well-formed
-    ///       `Span<ContractAddress>`.
-    ///     - [`NO_ASSOCIATED_ADDRESS`](privacy::errors::NO_ASSOCIATED_ADDRESS):
-    ///       Thrown if that span is present but empty.
-    ///     - [`INVALID_INVOKE_RETURN_DATA`](privacy::errors::INVALID_INVOKE_RETURN_DATA):
-    ///       Thrown when the data returned from the call exceeds the expected one.
+    ///   - If present, a trailing address span must deserialize fully; malformed or extra data
+    ///   reverts with `INVALID_ASSOCIATED_ADDRESSES` or `INVALID_INVOKE_RETURN_DATA`.
     ///
     /// #### Access Control
     /// - Any address can call this function.
@@ -591,12 +540,7 @@ pub trait IServer<T> {
     /// - If any action fails, the entire transaction reverts and no state changes are applied.
     /// - Reentrant calls to `apply_actions` (e.g. from a contract invoked via an Invoke action)
     ///   are rejected by the ReentrancyGuard component.
-    /// - An attestation is bound to `{depositor, issued_at}` only (not the tx), so it may be reused
-    ///   for any of that depositor's deposits within the freshness window; it can never be
-    ///   redirected to a different depositor, which is proof-bound via `TransferFrom`.
-    fn apply_actions(
-        ref self: T, actions: Span<ServerAction>, screening: Option<ScreeningAttestation>,
-    );
+    fn apply_actions(ref self: T, actions: Span<ServerAction>);
 }
 
 #[starknet::interface]
@@ -701,40 +645,8 @@ pub trait IViews<T> {
     /// - (`felt252`): The public key associated with the user, or zero if not registered.
     fn get_public_key(self: @T, user_addr: ContractAddress) -> felt252;
 
-    /// Returns the encrypted private key of the given user address.
-    ///
-    /// The private key is encrypted using the auditor public key and can only be decrypted
-    /// by the auditor.
-    ///
-    /// #### Parameters
-    /// - `user_addr` (`ContractAddress`): The address whose encrypted
-    /// private key is being queried.
-    ///
-    /// #### Returns
-    /// - ([`EncPrivateKey`](privacy::objects::EncPrivateKey)): The encrypted private key associated
-    /// with the user, or a zero struct if the user is not registered.
+    /// Compatibility view: always returns zero. No private key is encrypted or stored.
     fn get_enc_private_key(self: @T, user_addr: ContractAddress) -> EncPrivateKey;
-
-    /// Returns the auditor public key used for encrypting private keys.
-    ///
-    /// This public key is used to encrypt user private keys so that only the auditor
-    /// can decrypt them. It is also used to encrypt the user_addr when withdrawing.
-    ///
-    /// #### Parameters
-    /// None
-    ///
-    /// #### Returns
-    /// - (`felt252`): The auditor public key.
-    fn get_auditor_public_key(self: @T) -> felt252;
-
-    /// Returns the screener public key used to verify depositor screening attestations.
-    ///
-    /// #### Parameters
-    /// None
-    ///
-    /// #### Returns
-    /// - (`felt252`): The screener public key.
-    fn get_screener_public_key(self: @T) -> felt252;
 
     /// Returns the contract version.
     ///
@@ -771,79 +683,10 @@ pub trait IViews<T> {
     /// #### Returns
     /// - (`u64`): The number of blocks that a proof is valid for.
     fn get_proof_validity_blocks(self: @T) -> u64;
-
-    /// Returns the screening policy that the pool applies on open-note deposits from `depositor`.
-    ///
-    /// #### Parameters
-    /// - `depositor` (`ContractAddress`): The depositor, e.g., an anonymizer contract.
-    ///
-    /// #### Returns
-    /// - ([`OpenNoteScreeningPolicy`](privacy::objects::OpenNoteScreeningPolicy)): The screening
-    /// policy applied on open-note deposits from `depositor`.
-    fn get_open_note_screening_policy(
-        self: @T, depositor: ContractAddress,
-    ) -> OpenNoteScreeningPolicy;
 }
 
 #[starknet::interface]
 pub trait IAdmin<T> {
-    /// Sets the auditor public key used for encrypting user private keys and withdrawal addresses.
-    ///
-    /// This key is used to encrypt user private keys (so only the auditor can decrypt them) and to
-    /// encrypt the user address when withdrawing. Only the security governor can call this
-    /// function.
-    ///
-    /// #### Parameters
-    /// - `auditor_public_key` (`felt252`): The new auditor public key. Must be non-zero.
-    ///
-    /// #### Returns
-    /// None
-    ///
-    /// #### Events Emitted
-    /// - [`AuditorPublicKeySet`](privacy::events::AuditorPublicKeySet): Emitted with the new
-    /// auditor public key.
-    ///
-    /// #### Reverts
-    /// - [`ZERO_AUDITOR_PUBLIC_KEY`](privacy::errors::ZERO_AUDITOR_PUBLIC_KEY): Thrown if
-    /// `auditor_public_key` is zero.
-    ///
-    /// #### Access Control
-    /// - Only security governor.
-    ///
-    /// #### Notes
-    /// - Rotating the auditor key creates a persistent audit gap:
-    /// `enc_private_key` is encrypted to the auditor key active at registration, so a new auditor
-    /// cannot derive channel keys for pre-rotation users and cannot decrypt their activity —
-    /// even activity occurring after the rotation. Full continuity requires out-of-band
-    /// coordination (e.g., the retiring auditor re-encrypting historical viewing keys to the
-    /// new auditor before rotation).
-    fn set_auditor_public_key(ref self: T, auditor_public_key: felt252);
-
-    /// Sets the screener public key used to verify depositor screening attestations for
-    /// regular-pool deposits.
-    ///
-    /// Mandatory screening means a rotation to a key the screener no longer holds halts all
-    /// regular deposits until corrected, so rotations must be coordinated out-of-band with the
-    /// screening service.
-    ///
-    /// #### Parameters
-    /// - `screener_public_key` (`felt252`): The new screener public key. Must be non-zero and a
-    /// valid Stark-curve x-coordinate.
-    ///
-    /// #### Events Emitted
-    /// - [`ScreenerPublicKeySet`](privacy::events::ScreenerPublicKeySet): Emitted with the new
-    /// screener public key.
-    ///
-    /// #### Reverts
-    /// - [`INVALID_PUBLIC_KEY`](privacy::errors::INVALID_PUBLIC_KEY): Thrown if
-    /// `screener_public_key` is zero.
-    /// - [`INVALID_PUBLIC_KEY`](privacy::errors::INVALID_PUBLIC_KEY): Thrown if
-    /// `screener_public_key` is not a valid Stark-curve x-coordinate.
-    ///
-    /// #### Access Control
-    /// - Only security governor.
-    fn set_screener_public_key(ref self: T, screener_public_key: felt252);
-
     /// Sets the fee amount in FRI per `apply_actions` call.
     ///
     /// #### Parameters
@@ -911,37 +754,4 @@ pub trait IAdmin<T> {
     /// #### Access Control
     /// - Only app governor.
     fn set_proof_validity_blocks(ref self: T, proof_validity_blocks: u64);
-
-    /// Sets the screening policy which the pool applies on open-note deposits from `depositor`.
-    ///
-    /// - `Required`: the depositor's own address is the address requiring screening. This is the
-    /// default policy.
-    /// - `Exempt`: the depositor's open-note deposits are exempted from screening.
-    /// - `Delegated`: providing the addresses for screening is delegated to the depositor, which
-    /// lists them in the returned data following its deposits, falling back to screening the
-    /// depositor itself when none follow. The pool trusts the depositor to report the associated
-    /// addresses correctly.
-    ///
-    /// #### Parameters
-    /// - `depositor` (`ContractAddress`): The depositor, e.g., an anonymizer contract. Must be
-    /// non-zero.
-    /// - `policy` ([`OpenNoteScreeningPolicy`](privacy::objects::OpenNoteScreeningPolicy)): The
-    /// screening policy to apply.
-    ///
-    /// #### Returns
-    /// None
-    ///
-    /// #### Events Emitted
-    /// - [`OpenNoteScreeningPolicySet`](privacy::events::OpenNoteScreeningPolicySet): Emitted with
-    /// the depositor and the new policy.
-    ///
-    /// #### Reverts
-    /// - [`ZERO_CONTRACT_ADDRESS`](privacy::errors::ZERO_CONTRACT_ADDRESS): Thrown if `depositor`
-    /// is zero.
-    ///
-    /// #### Access Control
-    /// - Only app governor.
-    fn set_open_note_screening_policy(
-        ref self: T, depositor: ContractAddress, policy: OpenNoteScreeningPolicy,
-    );
 }

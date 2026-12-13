@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
 import { PrivateTransfers } from "../../src/internal/private-transfers.js";
-import { screeningCalldataSuffix } from "../../src/internal/screening-calldata.js";
 import type { Proof, ProofInvocationResult, ProofProviderInterface } from "../../src/interfaces.js";
 import type { AdditionalData } from "../../src/internal/proving-service.js";
 
@@ -54,15 +53,12 @@ async function calldataFor(additionalData?: AdditionalData): Promise<string[]> {
   return result.callAndProof.call.calldata as string[];
 }
 
-describe("executeWithInvocation screening calldata", () => {
-  it("signature present: trailing [0x0, issued_at, sig_r, sig_s]", async () => {
-    expect(await calldataFor(SIGNATURE)).toEqual([
-      ...ACTIONS,
-      ...screeningCalldataSuffix(SIGNATURE),
-    ]);
+describe("minimal-pool apply_actions calldata", () => {
+  it("ignores upstream screening metadata", async () => {
+    expect(await calldataFor(SIGNATURE)).toEqual(ACTIONS);
   });
 
-  it("no signature: trailing Option::None ([0x1])", async () => {
-    expect(await calldataFor(undefined)).toEqual([...ACTIONS, "0x1"]);
+  it("sends only the actions when the proof has no screening metadata", async () => {
+    expect(await calldataFor(undefined)).toEqual(ACTIONS);
   });
 });
