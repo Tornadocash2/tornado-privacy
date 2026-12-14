@@ -1,0 +1,113 @@
+use privacy::objects::{EncPrivateKey, EncUserAddr};
+use starknet::ContractAddress;
+
+#[derive(Serde, Copy, Debug, Drop, PartialEq, starknet::Event)]
+pub struct ViewingKeySet {
+    /// The user address.
+    #[key]
+    pub user_addr: ContractAddress,
+    /// The public viewing key.
+    #[key]
+    pub public_key: felt252,
+    /// Reserved for ABI compatibility; always zero.
+    pub enc_private_key: EncPrivateKey,
+}
+
+#[derive(Serde, Copy, Debug, Drop, PartialEq, starknet::Event)]
+pub struct Withdrawal {
+    /// Reserved for ABI compatibility; always zero.
+    pub enc_user_addr: EncUserAddr,
+    /// The address the funds are withdrawn to.
+    #[key]
+    pub to_addr: ContractAddress,
+    /// The token address.
+    #[key]
+    pub token: ContractAddress,
+    /// The withdrawn amount.
+    pub amount: u128,
+}
+
+#[derive(Serde, Copy, Debug, Drop, PartialEq, starknet::Event)]
+pub struct Deposit {
+    /// The depositing user address.
+    #[key]
+    pub user_addr: ContractAddress,
+    /// The token address.
+    #[key]
+    pub token: ContractAddress,
+    /// The deposited amount.
+    pub amount: u128,
+}
+
+#[derive(Serde, Copy, Debug, Drop, PartialEq, starknet::Event)]
+pub struct OpenNoteCreated {
+    /// Reserved for ABI compatibility; always zero.
+    pub enc_recipient_addr: EncUserAddr,
+    /// The token address.
+    #[key]
+    pub token: ContractAddress,
+    /// The note ID.
+    #[key]
+    pub note_id: felt252,
+}
+
+#[derive(Serde, Copy, Debug, Drop, PartialEq, starknet::Event)]
+pub struct OpenNoteDeposited {
+    /// The address that performed the deposit.
+    #[key]
+    pub depositor: ContractAddress,
+    /// The token address.
+    #[key]
+    pub token: ContractAddress,
+    /// The note ID deposited into.
+    #[key]
+    pub note_id: felt252,
+    /// The deposited amount.
+    pub amount: u128,
+}
+
+#[derive(Serde, Copy, Debug, Drop, PartialEq, starknet::Event)]
+pub struct ExternalContractInvoked {
+    /// The external contract the pool invoked.
+    #[key]
+    pub contract_address: ContractAddress,
+    /// The entry point selector the pool called: `privacy_invoke` for a plain invoke,
+    /// `privacy_invoke_with_computation` for a compute-and-invoke. Lets consumers tell the
+    /// two apart (the private computation itself is not observable). Calldata is not emitted.
+    #[key]
+    pub selector: felt252,
+}
+
+#[derive(Serde, Copy, Debug, Drop, PartialEq, starknet::Event)]
+pub struct EncNoteCreated {
+    /// The note ID.
+    #[key]
+    pub note_id: felt252,
+    /// The packed note value (encodes salt and amount).
+    pub packed_value: felt252,
+}
+
+#[derive(Serde, Copy, Debug, Drop, PartialEq, starknet::Event)]
+pub struct NoteUsed {
+    /// The nullifier of the used note.
+    #[key]
+    pub nullifier: felt252,
+}
+
+#[derive(Serde, Copy, Debug, Drop, PartialEq, starknet::Event)]
+pub struct FeeAmountSet {
+    /// The fee amount in FRI per `apply_actions` call.
+    pub fee_amount: u128,
+}
+
+#[derive(Serde, Copy, Debug, Drop, PartialEq, starknet::Event)]
+pub struct FeeCollectorSet {
+    /// The address that receives the fee.
+    pub fee_collector: ContractAddress,
+}
+
+#[derive(Serde, Copy, Debug, Drop, PartialEq, starknet::Event)]
+pub struct ProofValidityBlocksSet {
+    /// The number of blocks that a proof is valid for.
+    pub proof_validity_blocks: u64,
+}
