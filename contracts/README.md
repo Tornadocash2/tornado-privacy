@@ -13,7 +13,7 @@ The `final_tests_token` package was created for the cross-token test.
 | [`shadow_account_anonymizer`](shadow_account_anonymizer/) | Shadow account anonymizer | Included from source; not deployed in these tests |
 | [`ekubo_swap_anonymizer`](ekubo_swap_anonymizer/) | Ekubo swap anonymizer | Included from source; not deployed in these tests |
 | [`vesu_lending_anonymizer`](vesu_lending_anonymizer/) | Vesu lending anonymizer | Included from source; not deployed in these tests |
-| [`final_tests_token`](final_tests_token/) | Owner-minted FTT token and 1:1 mock STRK-to-FTT swap | Deployed; cross-token private flow pending |
+| [`final_tests_token`](final_tests_token/) | Owner-minted FTT token and 1:1 mock STRK-to-FTT swap | Deployed; proof-backed deposit, swap, and FTT withdrawal completed |
 
 The tested pool was deployed on Starknet Sepolia at
 [`0x01ddf86198ccd47eb5f0e7968f3921c79f5651908f5a8092be627d8681353095`](https://sepolia.voyager.online/contract/0x01ddf86198ccd47eb5f0e7968f3921c79f5651908f5a8092be627d8681353095)

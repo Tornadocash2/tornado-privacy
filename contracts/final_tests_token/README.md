@@ -20,5 +20,17 @@ in [this transaction](https://sepolia.voyager.online/tx/0x0796663a681e3f1b3984a7
 
 The test wallet funded the mock swap with 1 FTT in
 [this preparation transaction](https://sepolia.voyager.online/tx/0x4b37c69e995913c9340910c268a04c93fb4e611e5cb2463d5f139f4b2f8ee59).
-No live swap or private deposit result is claimed here until the proof-backed
-transactions are accepted.
+
+## Proof-backed Sepolia result
+
+The [deposit and mock swap transaction](https://sepolia.voyager.online/tx/0x16333bef9b5eb5a76adcdc8c4b83f1c8e460e2f46e02af3542106047e4dac7c)
+deposited 1 STRK, sent it to `MockSwap`, and filled a 1 FTT open note in the
+pool. The [withdrawal transaction](https://sepolia.voyager.online/tx/0xba0846c695418a792f2326591210da59410073b124e5e7a17370df0d915cd)
+spent that note and returned 1 FTT to the test wallet. Both used real Starknet
+proofs. The configured pool fee was 0.001 STRK on each `apply_actions` call,
+for 0.002 STRK collected in total. The tests restored the fee amount and
+collector to zero, removed the temporary governance roles, and cleared the
+wallet's STRK allowance afterward.
+
+This exchange used fixed 1:1 test liquidity; it did not execute a live ETH or
+Ekubo market swap.
