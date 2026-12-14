@@ -1,10 +1,11 @@
 # FINAL-TESTS contract snapshots
 
-This directory groups the four Cairo contract packages from this repository's
-`FINAL-TESTS` branch as a self-contained Scarb workspace. The Cairo source and
-package manifests are copied from `packages/` at commit
-`97e380382c798d28aa11452e77d786e55d201b51`. The copies are snapshots;
+This directory groups the Cairo contracts used or considered for the
+`FINAL-TESTS` Sepolia tests as a self-contained Scarb workspace. The four
+original Cairo packages were copied from `packages/` at commit
+`97e380382c798d28aa11452e77d786e55d201b51`. Their copies are snapshots;
 make future contract changes in `packages/` and copy them here deliberately.
+The `final_tests_token` package was created for the cross-token test.
 
 | Package | Contract | Sepolia test status |
 | --- | --- | --- |
@@ -12,6 +13,7 @@ make future contract changes in `packages/` and copy them here deliberately.
 | [`shadow_account_anonymizer`](shadow_account_anonymizer/) | Shadow account anonymizer | Included from source; not deployed in these tests |
 | [`ekubo_swap_anonymizer`](ekubo_swap_anonymizer/) | Ekubo swap anonymizer | Included from source; not deployed in these tests |
 | [`vesu_lending_anonymizer`](vesu_lending_anonymizer/) | Vesu lending anonymizer | Included from source; not deployed in these tests |
+| [`final_tests_token`](final_tests_token/) | Owner-minted FTT token and 1:1 mock STRK-to-FTT swap | Deployed; cross-token private flow pending |
 
 The tested pool was deployed on Starknet Sepolia at
 [`0x01ddf86198ccd47eb5f0e7968f3921c79f5651908f5a8092be627d8681353095`](https://sepolia.voyager.online/contract/0x01ddf86198ccd47eb5f0e7968f3921c79f5651908f5a8092be627d8681353095)

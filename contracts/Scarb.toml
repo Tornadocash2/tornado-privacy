@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "ekubo_swap_anonymizer",
+    "final_tests_token",
     "privacy",
     "shadow_account_anonymizer",
     "vesu_lending_anonymizer",

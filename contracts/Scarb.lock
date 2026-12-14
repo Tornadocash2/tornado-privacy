@@ -19,6 +19,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "final_tests_token"
+version = "0.1.0"
+dependencies = [
+ "openzeppelin",
+]
+
+[[package]]
 name = "openzeppelin"
 version = "3.0.0"
 source = "registry+https://scarbs.xyz/"
