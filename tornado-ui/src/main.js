@@ -64,6 +64,7 @@ const elements = {
   swapOutputPreview: $('swap-output-preview'),
   walletChoice: $('withdraw-wallet-choice'), connectWallet: $('withdraw-connect-wallet'),
   portableTools: $('portable-note-tools'), makePortable: $('make-note-portable'),
+  portableFile: $('portable-recovery-file'),
 };
 
 const state = { package: null, notes: [], note: null, exportNote: null, exportChangeNote: null, busy: false, quote: null, portableTarget: null };
@@ -217,6 +218,26 @@ function validatePackage(pkg) {
   if (pkg.recipientAccountPrivateKey) BigInt(pkg.recipientAccountPrivateKey);
   BigInt(pkg.recipientViewingKey);
 }
+function validatePortableTarget(target, source, note) {
+  const isHex = value => typeof value === 'string' && /^0x[0-9a-fA-F]+$/.test(value);
+  if (!target || target.network !== 'Starknet Sepolia' || target.recovery !== true ||
+      target.signingMode !== 'note' || target.noteId ||
+      ![target.poolAddress, target.tokenAddress, target.sourceNoteId, target.recipientAddress,
+        target.recipientAccountPrivateKey, target.recipientViewingKey, target.publicKey].every(isHex)) {
+    throw new Error('Choose the portable recovery file downloaded for this note.');
+  }
+  try {
+    if (!same(target.poolAddress, POOL) || !same(target.tokenAddress, tokenFor(source).address) ||
+        !same(target.sourceNoteId, note.id) ||
+        !same(ec.starkCurve.getStarkKey(target.recipientAccountPrivateKey), target.publicKey) ||
+        !same(hash.calculateContractAddressFromHash(target.publicKey, OZ_ACCOUNT_CLASS,
+          [target.publicKey], 0), target.recipientAddress) ||
+        BigInt(target.recipientViewingKey) <= 0n) throw new Error();
+  } catch {
+    throw new Error('The recovery file does not match this note or its new account.');
+  }
+  return target;
+}
 function walletReady(pkg) {
   return pkg.signingMode !== 'wallet' ||
     (currentWallet() && same(currentWallet().address, pkg.recipientAddress));
@@ -283,7 +304,8 @@ async function discover(pkg, rpc, transfers) {
 elements.file.addEventListener('change', async () => {
   state.package = null; state.note = null; state.notes = []; state.exportNote = null; state.exportChangeNote = null;
   state.portableTarget = null;
-  elements.makePortable.textContent = 'Make this note portable';
+  elements.makePortable.textContent = 'Step 1: Download portable recovery file';
+  elements.portableFile.value = '';
   elements.download.classList.add('hidden');
   elements.downloadChange.classList.add('hidden');
   elements.portableTools.classList.add('hidden');
@@ -302,7 +324,9 @@ elements.file.addEventListener('change', async () => {
     elements.find.disabled = false;
     status(pkg.signingMode === 'wallet'
       ? 'Note file loaded. Find its balance, then connect the original wallet to withdraw or make it portable.'
-      : 'Portable note loaded. Find its balance, then withdraw to any Starknet address.');
+      : pkg.recovery && pkg.sourceNoteId && !pkg.noteId
+        ? 'Portable setup file loaded. It can recover a completed transfer, but the first download alone does not move funds. Find available balance to check.'
+        : 'Portable note loaded. Find its balance, then withdraw to any Starknet address.');
   } catch (error) { status(error.message || 'Could not read the note file.', 'error'); }
 });
 
@@ -314,7 +338,12 @@ elements.find.addEventListener('click', async () => {
     const { rpc, transfers } = makeClient(state.package, false);
     const notes = await discover(state.package, rpc, transfers);
     state.notes = notes.filter(note => BigInt(note.amount) > 0n && (note.open === false || note.open === true));
-    if (!state.notes.length) throw new Error(`No unspent private ${tokenFor(state.package).symbol} notes were found for this account.`);
+    if (!state.notes.length) {
+      if (state.package.recovery && state.package.sourceNoteId && !state.package.noteId) {
+        throw new Error('This setup recovery file has no funded note yet. Load your original Braavos note, find its balance, connect Braavos, then use “Resume with a saved portable recovery file” to finish Step 2.');
+      }
+      throw new Error(`No unspent private ${tokenFor(state.package).symbol} notes were found for this account.`);
+    }
     elements.notePicker.replaceChildren();
     for (const note of state.notes) {
       const option = document.createElement('option');
@@ -397,6 +426,21 @@ async function noteProvingBlock(rpc, pkg) {
   throw new Error('Sepolia did not finalize this note in time. Try again later.');
 }
 
+elements.portableFile.addEventListener('change', async () => {
+  try {
+    if (!state.note || state.package?.signingMode !== 'wallet') {
+      throw new Error('Load and find the original Braavos note first.');
+    }
+    const file = elements.portableFile.files?.[0];
+    if (!file) return;
+    if (file.size > 1_000_000) throw new Error('The recovery file is too large.');
+    const target = validatePortableTarget(JSON.parse(await file.text()), state.package, state.note);
+    state.portableTarget = target;
+    elements.makePortable.textContent = 'Step 2: Convert note with Braavos';
+    status('Saved portable recovery file loaded. The note has not moved yet. Click Step 2 and approve the account creation and private transfer in Braavos.');
+  } catch (error) { status(error.message || 'Could not load the portable recovery file.', 'error'); }
+});
+
 elements.makePortable.addEventListener('click', async () => {
   if (state.busy || !state.note || !state.package || state.package.signingMode !== 'wallet') return;
   try {
@@ -417,8 +461,8 @@ elements.makePortable.addEventListener('click', async () => {
         sourceNoteId: hex(note.id), publicKey };
       state.portableTarget = target;
       downloadJson(target, `tornado-portable-recovery-${hex(note.id).slice(2, 12)}.json`);
-      elements.makePortable.textContent = 'I saved the recovery file · convert note';
-      status('Portable recovery file downloaded. Keep it private and backed up. After saving it, click the conversion button again.');
+      elements.makePortable.textContent = 'Step 2: Convert note with Braavos';
+      status('Step 1 complete: recovery file downloaded. The note has NOT moved yet. Save the file, then click Step 2 and approve the conversion in Braavos.');
       return;
     }
     const target = state.portableTarget;
@@ -502,7 +546,8 @@ elements.makePortable.addEventListener('click', async () => {
 
 elements.notePicker.addEventListener('change', () => {
   state.portableTarget = null;
-  elements.makePortable.textContent = 'Make this note portable';
+  elements.makePortable.textContent = 'Step 1: Download portable recovery file';
+  elements.portableFile.value = '';
   state.note = state.notes.find(note => same(note.id, elements.notePicker.value)) ?? null;
   renderNote();
   if (state.note && !same(state.note.id, state.package.noteId)) {
