@@ -63,3 +63,28 @@ export function rejectUnpaidDepositActions(actions) {
     }
   }
 }
+
+// Account contracts decide whether their signatures are valid. Braavos and
+// other smart wallets can use more than two felts, so keep the array intact.
+export function validateSignedApproval(signed, { relayer, pool, token, gross, selector, now }) {
+  const execution = signed?.outsideExecution;
+  const approval = execution?.calls?.[0];
+  const numeric = value => typeof value === 'string' &&
+    /^(?:0x[0-9a-fA-F]{1,64}|[0-9]{1,78})$/.test(value) && BigInt(value) < 2n ** 252n;
+  if (!numeric(signed?.signerAddress) || signed?.version !== '2' ||
+      !same(execution?.caller, relayer) || !numeric(execution?.nonce) ||
+      !Number.isSafeInteger(execution?.execute_after) || !Number.isSafeInteger(execution?.execute_before) ||
+      execution.execute_after > now || execution.execute_before <= now || execution.execute_before > now + 900 ||
+      !Array.isArray(execution.calls) || execution.calls.length !== 1 ||
+      !same(approval?.to, token) || !same(approval?.selector, selector) ||
+      !Array.isArray(approval?.calldata) || approval.calldata.length !== 3 ||
+      !same(approval.calldata[0], pool) || !same(approval.calldata[1], gross) ||
+      !same(approval.calldata[2], 0)) {
+    throw new Error('Signed approval does not match the fee-paying deposit');
+  }
+  if (!Array.isArray(signed.signature) || signed.signature.length < 1 ||
+      signed.signature.length > 64 || !signed.signature.every(numeric)) {
+    throw new Error('Wallet approval signature is malformed');
+  }
+  return execution;
+}

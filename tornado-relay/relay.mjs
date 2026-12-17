@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { timingSafeEqual } from 'node:crypto';
 import { Account, CallData, RpcProvider, constants, hash, outsideExecution } from 'starknet';
 import poolArtifact from '../target/release/privacy_Privacy.contract_class.json';
-import { FEE_BPS, FEE_COLLECTOR, TOKENS, inspectDepositActions, rejectUnpaidDepositActions } from './private-token-fee.mjs';
+import { FEE_BPS, FEE_COLLECTOR, TOKENS, inspectDepositActions, rejectUnpaidDepositActions, validateSignedApproval } from './private-token-fee.mjs';
 
 const POOL = '0x01ddf86198ccd47eb5f0e7968f3921c79f5651908f5a8092be627d8681353095';
 const POOL_CLASS = '0x4b9ec2a4e47af4b9e9cd6f5ba8bcef86aeb4c648b52af08607bf8379ccfac43';
@@ -74,23 +74,9 @@ async function privateTokenFeeCalls(provenCall, signedApproval) {
     'core::array::Span::<privacy::actions::ServerAction>', provenCall.calldata);
   const signer = signedApproval?.signerAddress;
   const { token, gross, fee, net } = inspectDepositActions(decoded, signer);
-  const execution = signedApproval?.outsideExecution;
-  const approval = execution?.calls?.[0];
-  const numeric = value => typeof value === 'string' && /^(?:0x[0-9a-fA-F]+|[0-9]+)$/.test(value);
-  const equal = (a, b) => a != null && b != null && BigInt(a) === BigInt(b);
   const now = Math.floor(Date.now() / 1000);
-  if (!numeric(signer) || signedApproval.version !== '2' ||
-      !equal(execution?.caller, accountConfig.address) || !numeric(execution?.nonce) ||
-      !Number.isSafeInteger(execution.execute_after) || !Number.isSafeInteger(execution.execute_before) ||
-      execution.execute_after > now || execution.execute_before <= now || execution.execute_before > now + 900 ||
-      !Array.isArray(signedApproval.signature) || signedApproval.signature.length !== 2 ||
-      !signedApproval.signature.every(numeric) || execution.calls.length !== 1 ||
-      !equal(approval.to, token.address) || !equal(approval.selector, hash.getSelectorFromName('approve')) ||
-      !Array.isArray(approval.calldata) || approval.calldata.length !== 3 ||
-      !equal(approval.calldata[0], POOL) || !equal(approval.calldata[1], gross) ||
-      !equal(approval.calldata[2], 0)) {
-    throw new Error('Signed approval does not match the fee-paying deposit');
-  }
+  const execution = validateSignedApproval(signedApproval, { relayer: accountConfig.address,
+    pool: POOL, token: token.address, gross, selector: hash.getSelectorFromName('approve'), now });
   const [nonceValid] = await rpc.callContract({ contractAddress: signer,
     entrypoint: 'is_valid_outside_execution_nonce', calldata: [execution.nonce] }, 'latest');
   const [poolFee] = await rpc.callContract({ contractAddress: POOL, entrypoint: 'get_fee_amount', calldata: [] }, 'latest');

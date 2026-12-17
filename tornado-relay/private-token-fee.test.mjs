@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { FEE_COLLECTOR, TOKENS, feeFor, inspectDepositActions, rejectUnpaidDepositActions } from './private-token-fee.mjs';
+import { hash } from 'starknet';
+import { FEE_COLLECTOR, TOKENS, feeFor, inspectDepositActions, rejectUnpaidDepositActions, validateSignedApproval } from './private-token-fee.mjs';
 
 const depositor = '0x123';
 const token = TOKENS[2].address;
@@ -51,4 +52,23 @@ test('generic relay accepts withdrawals but rejects every inbound action', () =>
   for (const name of ['TransferFrom', 'EmitDeposit', 'EmitOpenNoteCreated', 'Invoke', 'InvokeWithComputation']) {
     assert.throws(() => rejectUnpaidDepositActions([{ variant: { [name]: {} } }]), /private token fee route/);
   }
+});
+
+test('accepts smart-wallet approval signatures without weakening exact approval checks', () => {
+  const now = 1_000_000;
+  const expected = { relayer: '0xabc', pool: '0xdef', token: TOKENS[0].address,
+    gross: 5n * 10n ** 18n, selector: hash.getSelectorFromName('approve'), now };
+  const approval = { signerAddress: depositor, version: '2',
+    outsideExecution: { caller: expected.relayer, nonce: '0x1',
+      execute_after: now - 60, execute_before: now + 900,
+      calls: [{ to: expected.token, selector: expected.selector,
+        calldata: [expected.pool, String(expected.gross), '0'] }] },
+    signature: ['0x1', '0x2', '0x3', '0x4'] };
+  assert.equal(validateSignedApproval(approval, expected), approval.outsideExecution);
+  assert.equal(validateSignedApproval({ ...approval, signature: ['0x1', '0x2'] }, expected),
+    approval.outsideExecution);
+  assert.throws(() => validateSignedApproval({ ...approval, outsideExecution: {
+    ...approval.outsideExecution, calls: [{ ...approval.outsideExecution.calls[0],
+      calldata: [expected.pool, String(expected.gross + 1n), '0'] }] } }, expected), /does not match/);
+  assert.throws(() => validateSignedApproval({ ...approval, signature: [] }, expected), /signature is malformed/);
 });
