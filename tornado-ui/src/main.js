@@ -38,11 +38,13 @@ const elements = {
   available: $('available-amount'), noteId: $('note-id'),
   notePickerWrap: $('note-picker-wrap'), notePicker: $('note-picker'),
   form: $('withdraw-form'), amount: $('amount'), maxAmount: $('max-amount'),
-  recipient: $('recipient'), useMax: $('use-max'), reviewButton: $('review-button'),
+  recipient: $('recipient'), recipientLabel: $('recipient-label'), recipientHelp: $('recipient-help'),
+  outputToken: $('output-token'), actionTitle: $('withdraw-action-title'), actionSubtitle: $('withdraw-action-subtitle'),
+  amountLabel: $('withdraw-amount-label'), useMax: $('use-max'), reviewButton: $('review-button'),
   balanceLarge: $('balance-large'), remainingPreview: $('remaining-preview'),
   statusPanel: $('status-panel'), statusText: $('status-text'),
   txLink: $('transaction-link'), download: $('download-note'),
-  downloadChange: $('download-change-note'), swapButton: $('swap-button'), swapHelp: $('swap-help'),
+  downloadChange: $('download-change-note'), swapHelp: $('swap-help'),
   swapDialog: $('swap-dialog'), swapConfirm: $('swap-confirm-button'),
   swapReviewAmount: $('swap-review-amount'), swapReviewOutput: $('swap-review-output'),
   swapReviewFee: $('swap-review-fee'), swapReviewRemaining: $('swap-review-remaining'),
@@ -51,6 +53,7 @@ const elements = {
   confirm: $('confirm-button'),
   tokenLabel: $('withdraw-token-label'), amountUnit: $('withdraw-amount-unit'),
   balanceUnit: $('withdraw-balance-unit'),
+  remainingLabel: $('remaining-label'), swapOutputRow: $('swap-output-row'), swapOutputPreview: $('swap-output-preview'),
   walletChoice: $('withdraw-wallet-choice'), connectWallet: $('withdraw-connect-wallet'),
 };
 
@@ -96,8 +99,24 @@ function busy(value) {
   elements.find.disabled = value || !state.package;
   elements.reviewButton.disabled = value || !state.note;
   elements.confirm.disabled = value;
-  elements.swapButton.disabled = value || !state.note || !same(tokenFor(state.package)?.address, STRK);
+  elements.outputToken.disabled = value || !state.note;
   elements.swapConfirm.disabled = value;
+}
+const swapping = () => elements.outputToken.value === TEST_BTC;
+function renderAction() {
+  const swap = swapping() && state.note && same(tokenFor(state.package)?.address, STRK);
+  elements.actionTitle.textContent = swap ? 'Set private swap' : 'Set withdrawal';
+  elements.actionSubtitle.textContent = swap ? 'Choose how much STRK to turn into private TestBTC.' : 'Choose the amount and receiving wallet.';
+  elements.amountLabel.textContent = swap ? 'STRK to swap' : 'Amount to withdraw';
+  elements.recipientLabel.classList.toggle('hidden', swap);
+  elements.recipient.classList.toggle('hidden', swap);
+  elements.recipientHelp.classList.toggle('hidden', swap);
+  elements.recipient.required = !swap;
+  elements.swapHelp.classList.toggle('hidden', !swap);
+  elements.swapOutputRow.classList.toggle('hidden', !swap);
+  elements.remainingLabel.textContent = swap ? 'Private STRK change' : 'After withdrawal';
+  elements.reviewButton.innerHTML = swap ? 'Review TestBTC swap <span>→</span>' : 'Review withdrawal <span>→</span>';
+  renderPreview();
 }
 function packageFor(note, prior, withdrawalTransaction = null, selected = tokenFor(prior)) {
   return {
@@ -121,13 +140,21 @@ function renderNote() {
   const note = state.note;
   elements.noteDetails.classList.toggle('hidden', !note);
   elements.reviewButton.disabled = state.busy || !note;
-  const isStrk = note && same(tokenFor(state.package)?.address, STRK);
-  elements.swapButton.classList.toggle('hidden', !isStrk);
-  elements.swapHelp.classList.toggle('hidden', !isStrk);
-  elements.swapButton.disabled = state.busy || !isStrk;
-  if (!note) return;
+  const previousOutput = elements.outputToken.value;
+  elements.outputToken.replaceChildren();
+  if (!note) {
+    elements.outputToken.add(new Option('Load a private note first', ''));
+    elements.outputToken.disabled = true;
+    renderAction();
+    return;
+  }
   const amount = BigInt(note.amount);
   const selected = tokenFor(state.package);
+  elements.outputToken.add(new Option(`${selected.symbol} to a wallet`, selected.address));
+  if (same(selected.address, STRK)) elements.outputToken.add(new Option('TestBTC private swap (test)', TEST_BTC));
+  elements.outputToken.value = [...elements.outputToken.options].some(option => option.value === previousOutput)
+    ? previousOutput : selected.address;
+  elements.outputToken.disabled = state.busy;
   elements.tokenLabel.textContent = selected.symbol;
   elements.amountUnit.textContent = selected.symbol;
   elements.balanceUnit.textContent = selected.symbol;
@@ -135,14 +162,20 @@ function renderNote() {
   elements.noteId.textContent = short(note.id);
   elements.balanceLarge.textContent = format(amount);
   elements.maxAmount.textContent = format(amount);
-  renderPreview();
+  renderAction();
 }
 function renderPreview() {
-  if (!state.note) return;
+  if (!state.note) {
+    elements.remainingPreview.textContent = '—';
+    elements.swapOutputPreview.textContent = '—';
+    return;
+  }
   try {
     const amount = parseAmount(elements.amount.value);
     const available = BigInt(state.note.amount);
     elements.remainingPreview.textContent = amount <= available ? `${format(available - amount)} ${tokenFor(state.package).symbol}` : 'Exceeds balance';
+    elements.swapOutputPreview.textContent = swapping() && amount <= available && outputFee(amount) < amount
+      ? `${format(amount - outputFee(amount))} TestBTC` : '—';
   } catch { elements.remainingPreview.textContent = '—'; }
 }
 function offerDownload(pkg, message) {
@@ -161,16 +194,25 @@ function validatePackage(pkg) {
   if (pkg.recipientAccountPrivateKey) BigInt(pkg.recipientAccountPrivateKey);
   BigInt(pkg.recipientViewingKey);
 }
-function makeClient(pkg) {
-  const rpc = new RpcProvider({ nodeUrl: RPC_URL });
-  const wallet = pkg.signingMode === 'wallet' ? currentWallet() : null;
-  if (pkg.signingMode === 'wallet' && (!wallet || !same(wallet.address, pkg.recipientAddress))) {
-    throw new Error('Connect the wallet matching this private note.');
+function walletReady(pkg) {
+  return pkg.signingMode !== 'wallet' ||
+    (currentWallet() && same(currentWallet().address, pkg.recipientAddress));
+}
+function requireWalletToSpend(pkg) {
+  if (!walletReady(pkg)) {
+    throw new Error('Reconnect the wallet that created this note to approve spending. The note file alone can show its balance.');
   }
-  const account = wallet?.account ?? new Account({
-    provider: rpc, address: pkg.recipientAddress,
-    signer: pkg.recipientAccountPrivateKey, cairoVersion: '1',
-  });
+}
+function makeClient(pkg, requireSigner = true) {
+  const rpc = new RpcProvider({ nodeUrl: RPC_URL });
+  if (requireSigner) requireWalletToSpend(pkg);
+  const wallet = pkg.signingMode === 'wallet' && walletReady(pkg) ? currentWallet() : null;
+  const account = wallet?.account ?? (pkg.recipientAccountPrivateKey
+    ? new Account({ provider: rpc, address: pkg.recipientAddress,
+      signer: pkg.recipientAccountPrivateKey, cairoVersion: '1' })
+    : { address: pkg.recipientAddress, signer: {
+      async signTransaction() { throw new Error('Reconnect the wallet that created this note to approve spending.'); },
+    } });
   const pool = new Contract({ abi: poolArtifact.abi, address: POOL, providerOrAccount: rpc });
   const transfers = createPrivateTransfers({
     account: wallet ? { address: wallet.address, signer: proofSigner(wallet) } : account,
@@ -192,13 +234,19 @@ elements.connectWallet.addEventListener('click', async () => {
     if (!elements.walletChoice.value) throw new Error('Select an installed wallet extension.');
     const wallet = await connectWallet(elements.walletChoice.value);
     elements.connectWallet.textContent = 'Connected';
-    status(`Connected ${short(wallet.address)}. Load a private note or recovery file.`);
+    if (state.package?.signingMode === 'wallet' && !same(wallet.address, state.package.recipientAddress)) {
+      throw new Error('This wallet does not match the loaded note. Connect the wallet that created the note.');
+    }
+    status(state.note ? `Connected ${short(wallet.address)}. The private note is ready to spend.`
+      : `Connected ${short(wallet.address)}. Load a private note or recovery file.`);
   } catch (error) { status(error.message || 'Wallet connection failed.', 'error'); }
 });
 window.addEventListener('tornado-wallet-changed', () => {
   if (!currentWallet()) {
     elements.connectWallet.textContent = 'Connect wallet';
-    if (state.package?.signingMode === 'wallet') { state.note = null; renderNote(); }
+    if (state.package?.signingMode === 'wallet' && state.note) {
+      status('Wallet disconnected. You can still view this balance; reconnect the matching wallet to spend it.');
+    }
   }
 });
 async function discover(pkg, rpc, transfers) {
@@ -228,7 +276,7 @@ elements.file.addEventListener('change', async () => {
     elements.uploadTitle.textContent = file.name;
     elements.uploadSubtitle.textContent = 'Loaded in this tab only';
     elements.find.disabled = false;
-    status('Note file loaded. Select “Find available balance” to check its unspent notes.');
+    status('Note file loaded. Select “Find available balance.” Connect the matching wallet later to spend it.');
   } catch (error) { status(error.message || 'Could not read the note file.', 'error'); }
 });
 
@@ -237,7 +285,7 @@ elements.find.addEventListener('click', async () => {
   busy(true);
   try {
     status(`Checking the pool and discovering unspent ${tokenFor(state.package).symbol} notes. This can take a minute.`);
-    const { rpc, transfers } = makeClient(state.package);
+    const { rpc, transfers } = makeClient(state.package, false);
     const notes = await discover(state.package, rpc, transfers);
     state.notes = notes.filter(note => BigInt(note.amount) > 0n && (note.open === false || note.open === true));
     if (!state.notes.length) throw new Error(`No unspent private ${tokenFor(state.package).symbol} notes were found for this account.`);
@@ -256,7 +304,10 @@ elements.find.addEventListener('click', async () => {
     if (state.note && !exact) {
       offerDownload(packageFor(state.note, state.package), 'The uploaded note was spent. A newer unspent note was found. Download its updated note file before continuing.');
     } else {
-      status(state.note ? 'Unspent note found. Enter an amount and receiving address.' : 'Choose the note you want to spend.');
+      status(state.note ? (walletReady(state.package)
+        ? 'Unspent note found. Choose the token to receive and enter an amount.'
+        : 'Unspent note found. Reconnect the matching wallet above to spend it.')
+        : 'Choose the note you want to spend.');
     }
   } catch (error) { status(error.message || 'Could not discover notes.', 'error'); }
   finally { busy(false); }
@@ -270,6 +321,7 @@ elements.notePicker.addEventListener('change', () => {
   }
 });
 elements.amount.addEventListener('input', renderPreview);
+elements.outputToken.addEventListener('change', renderAction);
 elements.useMax.addEventListener('click', () => {
   if (!state.note) return;
   elements.amount.value = format(BigInt(state.note.amount));
@@ -280,8 +332,10 @@ elements.form.addEventListener('submit', event => {
   event.preventDefault();
   try {
     if (!state.note || !state.package) throw new Error('Load an unspent note first.');
+    requireWalletToSpend(state.package);
     const amount = parseAmount(elements.amount.value);
     if (amount > BigInt(state.note.amount)) throw new Error('Amount exceeds the private note balance.');
+    if (swapping()) { showSwapReview(amount); return; }
     const recipient = validAddress(elements.recipient.value);
     elements.reviewAmount.textContent = `${format(amount)} ${tokenFor(state.package).symbol}`;
     elements.reviewRecipient.textContent = recipient;
@@ -290,22 +344,18 @@ elements.form.addEventListener('submit', event => {
   } catch (error) { status(error.message, 'error'); }
 });
 
-elements.swapButton.addEventListener('click', () => {
-  try {
-    if (!state.note || !state.package || !same(tokenFor(state.package)?.address, STRK)) {
-      throw new Error('Load an unspent STRK note first.');
-    }
-    const amount = parseAmount(elements.amount.value);
-    if (amount > BigInt(state.note.amount)) throw new Error('Amount exceeds the private STRK balance.');
-    const fee = outputFee(amount);
-    if (fee >= amount) throw new Error('Choose a larger amount so the TestBTC output is positive after the fee.');
-    elements.swapReviewAmount.textContent = `${format(amount)} STRK`;
-    elements.swapReviewOutput.textContent = `${format(amount - fee)} TestBTC`;
-    elements.swapReviewFee.textContent = `${format(fee)} TestBTC`;
-    elements.swapReviewRemaining.textContent = `${format(BigInt(state.note.amount) - amount)} STRK`;
-    elements.swapDialog.showModal();
-  } catch (error) { status(error.message, 'error'); }
-});
+function showSwapReview(amount) {
+  if (!state.note || !state.package || !same(tokenFor(state.package)?.address, STRK)) {
+    throw new Error('Load an unspent STRK note first.');
+  }
+  const fee = outputFee(amount);
+  if (fee >= amount) throw new Error('Choose a larger amount so the TestBTC output is positive after the fee.');
+  elements.swapReviewAmount.textContent = `${format(amount)} STRK`;
+  elements.swapReviewOutput.textContent = `${format(amount - fee)} TestBTC`;
+  elements.swapReviewFee.textContent = `${format(fee)} TestBTC`;
+  elements.swapReviewRemaining.textContent = `${format(BigInt(state.note.amount) - amount)} STRK`;
+  elements.swapDialog.showModal();
+}
 
 elements.swapConfirm.addEventListener('click', async () => {
   if (state.busy || !state.note || !state.package) return;

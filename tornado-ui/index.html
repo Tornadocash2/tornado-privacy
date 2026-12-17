@@ -49,7 +49,7 @@
         <div class="layout">
           <section class="panel main-panel" aria-labelledby="form-title">
             <div class="wallet-row"><select id="withdraw-wallet-choice" aria-label="Wallet extension"><option value="">Select a wallet</option></select><button id="withdraw-connect-wallet" class="button secondary" type="button">Connect wallet</button></div>
-            <p class="field-note">Connect the wallet that created your note if its file has no account private key.</p>
+            <p class="field-note">Your note file can show its balance. Connect the wallet that created it before swapping or withdrawing; the wallet signs the private proof.</p>
             <div class="panel-heading"><span class="step-badge">01</span><div><h2 id="form-title">Load your note</h2><p>Choose the private JSON note file from your device.</p></div></div>
             <label class="upload-box" for="note-file"><span class="upload-icon">↥</span><strong id="upload-title">Choose a note file</strong><span id="upload-subtitle">JSON file · handled in this browser tab</span></label>
             <input id="note-file" type="file" accept=".json,application/json" />
@@ -57,31 +57,32 @@
             <button id="find-note" class="button secondary full" type="button" disabled>Find available balance</button>
 
             <div id="note-details" class="note-details hidden" aria-live="polite">
-              <div class="detail-row"><span>Token</span><strong id="withdraw-token-label">—</strong></div>
+              <div class="detail-row"><span>Private note token</span><strong id="withdraw-token-label">—</strong></div>
               <div class="detail-row"><span>Available privately</span><strong id="available-amount">—</strong></div>
               <div class="detail-row"><span>Note</span><code id="note-id">—</code></div>
               <div id="note-picker-wrap" class="hidden"><label for="note-picker">Select an unspent note</label><select id="note-picker"></select></div>
             </div>
 
             <div class="divider"></div>
-            <div class="panel-heading"><span class="step-badge">02</span><div><h2>Set withdrawal</h2><p>Choose the amount and receiving wallet.</p></div></div>
+            <div class="panel-heading"><span class="step-badge">02</span><div><h2 id="withdraw-action-title">Set withdrawal</h2><p id="withdraw-action-subtitle">Choose the amount and receiving wallet.</p></div></div>
             <form id="withdraw-form">
-              <label for="amount">Amount to withdraw</label>
+              <label for="output-token">Receive as</label>
+              <select id="output-token" disabled><option value="">Load a private note first</option></select>
+              <label id="withdraw-amount-label" for="amount">Amount to withdraw</label>
               <div class="input-wrap"><input id="amount" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00" required /><span id="withdraw-amount-unit">Token</span></div>
               <div class="input-help"><span>Up to <strong id="max-amount">—</strong></span><button id="use-max" type="button" class="text-button">Use full amount</button></div>
 
-              <label for="recipient">Receiving Starknet address</label>
+              <label id="recipient-label" for="recipient">Receiving Starknet address</label>
               <input id="recipient" class="address-input" type="text" spellcheck="false" autocomplete="off" placeholder="0x…" required />
-              <p class="field-note">A withdrawal is public on Sepolia. Confirm the full destination address before submitting.</p>
+              <p id="recipient-help" class="field-note">A withdrawal is public on Sepolia. Confirm the full destination address before submitting.</p>
 
               <button id="review-button" class="button primary full" type="submit" disabled>Review withdrawal <span>→</span></button>
-              <button id="swap-button" class="button secondary full hidden" type="button" disabled>Swap STRK to TestBTC privately</button>
               <p id="swap-help" class="field-note hidden">Test swap: 1 STRK becomes 1 mock TestBTC before the pool's 1% TestBTC output fee. This is a fixed test quote, not a market rate. TestBTC has no BTC value. The output stays private; withdraw it separately to a wallet.</p>
             </form>
           </section>
 
           <aside class="side-stack">
-            <section class="panel balance-panel"><div class="eyebrow">PRIVATE BALANCE</div><div id="balance-large" class="balance-large">—</div><div id="withdraw-balance-unit" class="balance-unit">Token</div><div class="hairline"></div><div class="detail-row"><span>After withdrawal</span><strong id="remaining-preview">—</strong></div></section>
+            <section class="panel balance-panel"><div class="eyebrow">PRIVATE BALANCE</div><div id="balance-large" class="balance-large">—</div><div id="withdraw-balance-unit" class="balance-unit">Token</div><div class="hairline"></div><div class="detail-row"><span id="remaining-label">After withdrawal</span><strong id="remaining-preview">—</strong></div><div id="swap-output-row" class="detail-row hidden"><span>Private TestBTC after fee</span><strong id="swap-output-preview">—</strong></div></section>
             <section class="panel info-panel"><h3>How it works</h3><ol><li>Load a private note.</li><li>Choose an amount and recipient.</li><li>The VPS generates a STARK proof.</li><li>Save the new note file for any remaining balance.</li></ol></section>
             <section class="panel contract-panel"><div class="eyebrow">POOL CONTRACT</div><a href="https://sepolia.voyager.online/contract/0x01ddf86198ccd47eb5f0e7968f3921c79f5651908f5a8092be627d8681353095" target="_blank" rel="noopener noreferrer">0x01dd…53095 ↗</a><p>Sepolia test pool. TestBTC has no real BTC value.</p></section>
           </aside>
