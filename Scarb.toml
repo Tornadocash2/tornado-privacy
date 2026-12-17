@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "packages/fee_policy_tests",
     "packages/ekubo_swap_anonymizer",
     "packages/privacy",
     "packages/shadow_account_anonymizer",

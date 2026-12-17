@@ -675,6 +675,10 @@ pub trait IViews<T> {
     /// - (`ContractAddress`): The fee collector address.
     fn get_fee_collector(self: @T) -> ContractAddress;
 
+    /// Returns the account allowed to submit deposits and external invocations.
+    /// Zero means inbound actions are disabled.
+    fn get_trusted_relayer(self: @T) -> ContractAddress;
+
     /// Returns the number of blocks that a proof is valid for.
     ///
     /// #### Parameters
@@ -731,6 +735,10 @@ pub trait IAdmin<T> {
     /// #### Access Control
     /// - Only app governor.
     fn set_fee_collector(ref self: T, fee_collector: ContractAddress);
+
+    /// Sets the account allowed to submit deposits and external invocations.
+    /// A nonzero address is required; only the app governor may change it.
+    fn set_trusted_relayer(ref self: T, trusted_relayer: ContractAddress);
 
     /// Sets the number of blocks that a proof is valid for.
     ///

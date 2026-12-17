@@ -52,3 +52,14 @@ export function inspectDepositActions(actions, depositor) {
   if (!same(to.amount, fee)) throw new Error('Private fee is not exactly 1% of deposit');
   return { token, gross, fee, net: gross - fee };
 }
+
+export function rejectUnpaidDepositActions(actions) {
+  if (!Array.isArray(actions)) throw new Error('Invalid server actions');
+  const inbound = new Set(['TransferFrom', 'EmitDeposit', 'EmitOpenNoteCreated',
+    'Invoke', 'InvokeWithComputation']);
+  for (const action of actions) {
+    if (Object.keys(action?.variant ?? {}).some(name => inbound.has(name))) {
+      throw new Error('Deposits must use the private token fee route');
+    }
+  }
+}

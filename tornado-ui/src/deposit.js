@@ -6,7 +6,7 @@ import poolArtifact from '../../target/release/privacy_Privacy.contract_class.js
 import { FEE_BPS, FEE_COLLECTOR, TOKENS, feeFor } from '../../tornado-relay/private-token-fee.mjs';
 
 const POOL = '0x01ddf86198ccd47eb5f0e7968f3921c79f5651908f5a8092be627d8681353095';
-const POOL_CLASS = '0x3b507b234b12bc858fa4bf66ad63fd18aaea60e69f5bf4cc79f4bd22e87f7c4';
+const POOL_CLASS = '0x2c2285e002b53bb1a6f56724d9ce6e51642857f368d62234a9fe129eda81aa';
 const RELAYER = '0x16502539acd40372021d1b79a1adb08cd607f5e48182958d85eeb47b934e3bd';
 const CHAIN_ID = constants.StarknetChainId.SN_SEPOLIA;
 const UNIT = 10n ** 18n;
@@ -196,7 +196,10 @@ el.confirm.addEventListener('click', async () => {
     if (await provider.getChainId() !== CHAIN_ID || !same(await provider.getClassHashAt(POOL, 'latest'), POOL_CLASS) ||
         await account.getSnip9Version() !== '2') throw new Error('Unexpected pool or account. This account needs outside execution v2.');
     if (!same((await poolCall(provider, 'get_fee_amount'))[0], 0n) ||
-        !same((await poolCall(provider, 'get_fee_collector'))[0], 0n)) throw new Error('The pool STRK fee changed. Deposit stopped.');
+        !same((await poolCall(provider, 'get_fee_collector'))[0], FEE_COLLECTOR) ||
+        !same((await poolCall(provider, 'get_trusted_relayer'))[0], RELAYER)) {
+      throw new Error('The pool deposit gate or fee policy changed. Deposit stopped.');
+    }
     if (await balanceOf(provider, selected.address, credentials.address) < gross) {
       throw new Error(`The wallet needs ${format(gross)} ${selected.symbol} for this deposit.`);
     }

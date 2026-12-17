@@ -1,0 +1,11 @@
+[package]
+name = "fee_policy_tests"
+version = "0.1.0"
+edition = "2024_07"
+
+[dependencies]
+privacy = { path = "../privacy" }
+starknet.workspace = true
+
+[dev-dependencies]
+cairo_test = "2.18.0"

@@ -7,7 +7,7 @@ import { TOKENS } from '../../tornado-relay/private-token-fee.mjs';
 import './style.css';
 
 const POOL = '0x01ddf86198ccd47eb5f0e7968f3921c79f5651908f5a8092be627d8681353095';
-const POOL_CLASS = '0x3b507b234b12bc858fa4bf66ad63fd18aaea60e69f5bf4cc79f4bd22e87f7c4';
+const POOL_CLASS = '0x2c2285e002b53bb1a6f56724d9ce6e51642857f368d62234a9fe129eda81aa';
 const TEST_BTC = '0x046c8595568ad2919e1c1df2acefa5dfa283042906997943cccd4b22f0499470';
 const STRK = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
 const UNIT = 10n ** 18n;

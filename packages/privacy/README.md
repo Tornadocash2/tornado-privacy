@@ -2,6 +2,13 @@
 
 Cairo smart contract implementing the privacy pool protocol.
 
+The `FINAL-TESTS` fee gate requires a configured trusted relayer for inbound
+actions. A direct deposit must include an exact 1% transfer in the deposited
+token to the configured collector; an open-note deposit has the fee deducted
+when funded. The default zero relayer and collector block new deposits until
+governance configures them. Withdrawals without inbound actions remain direct.
+This source is an upgrade candidate and is not yet active on Sepolia.
+
 ## Contract interfaces
 
 ### IClient

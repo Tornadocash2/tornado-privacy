@@ -3,16 +3,11 @@ import { readFileSync } from 'node:fs';
 import { timingSafeEqual } from 'node:crypto';
 import { Account, CallData, RpcProvider, constants, hash, outsideExecution } from 'starknet';
 import poolArtifact from '../target/release/privacy_Privacy.contract_class.json';
-import { FEE_BPS, FEE_COLLECTOR, TOKENS, inspectDepositActions } from './private-token-fee.mjs';
+import { FEE_BPS, FEE_COLLECTOR, TOKENS, inspectDepositActions, rejectUnpaidDepositActions } from './private-token-fee.mjs';
 
 const POOL = '0x01ddf86198ccd47eb5f0e7968f3921c79f5651908f5a8092be627d8681353095';
-const POOL_CLASS = '0x3b507b234b12bc858fa4bf66ad63fd18aaea60e69f5bf4cc79f4bd22e87f7c4';
+const POOL_CLASS = '0x2c2285e002b53bb1a6f56724d9ce6e51642857f368d62234a9fe129eda81aa';
 const OZ_ACCOUNT_CLASS = '0x5b4b537eaa2399e3aa99c4e2e0208ebd6c71bc1467938cd52c798c601e43564';
-const STRK = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
-const FEE = 10n ** 18n;
-const TEST_DEPOSITOR = '0x1e386ab46dd51b78cbd80ac50d2698c810b6945ac4b7d0bcd9a3ed438608c82';
-const TEST_DEPOSIT = 10n ** 16n;
-const GOVERNOR_ROLE = hash.getSelectorFromName('ROLE_APP_GOVERNOR');
 const PORT = 9903;
 const MAX_BODY = 2_000_000;
 const accountFile = process.env.TORNADO_RELAY_ACCOUNT ?? '/home/ubuntu/tornado-relay/account.json';
@@ -27,6 +22,11 @@ const relayer = new Account({ provider: rpc, address: accountConfig.address, sig
 if (await rpc.getChainId() !== constants.StarknetChainId.SN_SEPOLIA) throw new Error('Unexpected network');
 if (BigInt(await rpc.getClassHashAt(POOL, 'latest')) !== BigInt(POOL_CLASS)) throw new Error('Unexpected pool');
 if (BigInt(await rpc.getClassHashAt(accountConfig.address, 'latest')) !== BigInt(OZ_ACCOUNT_CLASS)) throw new Error('Relayer account is not deployed');
+const [trustedRelayer] = await rpc.callContract({ contractAddress: POOL, entrypoint: 'get_trusted_relayer' }, 'latest');
+const [configuredCollector] = await rpc.callContract({ contractAddress: POOL, entrypoint: 'get_fee_collector' }, 'latest');
+const [configuredCallerFee] = await rpc.callContract({ contractAddress: POOL, entrypoint: 'get_fee_amount' }, 'latest');
+if (BigInt(trustedRelayer) !== BigInt(accountConfig.address) || BigInt(configuredCollector) !== BigInt(FEE_COLLECTOR) ||
+    BigInt(configuredCallerFee) !== 0n) throw new Error('Pool deposit gate is not configured');
 
 function response(res, status, value) {
   const body = JSON.stringify(value);
@@ -69,79 +69,6 @@ function checkPayload(value) {
   return { call, proof };
 }
 
-async function feeDepositCalls(provenCall) {
-  const poolCall = (entrypoint, calldata = []) => ({ contractAddress: POOL, entrypoint, calldata });
-  const read = (contractAddress, entrypoint, calldata = []) => rpc.callContract({ contractAddress, entrypoint, calldata }, 'latest');
-  const [fee] = await read(POOL, 'get_fee_amount');
-  const [collector] = await read(POOL, 'get_fee_collector');
-  const [hasGovernor] = await read(POOL, 'has_role', [GOVERNOR_ROLE, accountConfig.address]);
-  const [allowanceLow, allowanceHigh] = await read(STRK, 'allowance', [accountConfig.address, POOL]);
-  const allowance = BigInt(allowanceLow) + (BigInt(allowanceHigh) << 128n);
-  if (BigInt(fee) !== 0n || BigInt(collector) !== 0n || BigInt(hasGovernor) !== 1n || allowance !== FEE) {
-    throw new Error('Fee deposit preconditions changed');
-  }
-  return [
-    poolCall('set_fee_collector', [FEE_COLLECTOR]),
-    poolCall('set_fee_amount', [FEE.toString()]),
-    provenCall,
-    poolCall('set_fee_amount', ['0']),
-    poolCall('set_fee_collector', ['0']),
-    poolCall('renounce', [GOVERNOR_ROLE]),
-  ];
-}
-
-async function depositorPaidCalls(provenCall, signedPayment) {
-  const execution = signedPayment?.outsideExecution;
-  const calls = execution?.calls;
-  const signature = signedPayment?.signature;
-  const equal = (a, b) => a != null && b != null && BigInt(a) === BigInt(b);
-  const numeric = value => typeof value === 'string' && /^(?:0x[0-9a-fA-F]+|[0-9]+)$/.test(value);
-  if (!equal(signedPayment?.signerAddress, TEST_DEPOSITOR) || signedPayment.version !== '2' ||
-      !equal(execution?.caller, accountConfig.address) || !numeric(execution?.nonce) ||
-      !Array.isArray(signature) || signature.length !== 2 || !signature.every(numeric) ||
-      !Array.isArray(calls) || calls.length !== 2 ||
-      !calls.every(call => Array.isArray(call.calldata) && call.calldata.length === 3 && call.calldata.every(numeric))) {
-    throw new Error('Invalid signed depositor payment');
-  }
-  const now = Math.floor(Date.now() / 1000);
-  if (!Number.isSafeInteger(execution.execute_after) || !Number.isSafeInteger(execution.execute_before) ||
-      execution.execute_after > now || execution.execute_before <= now || execution.execute_before > now + 900) {
-    throw new Error('Signed payment is outside its short validity window');
-  }
-  const [approval, payment] = calls;
-  if (!equal(approval.to, STRK) || !equal(approval.selector, hash.getSelectorFromName('approve')) ||
-      !equal(approval.calldata[0], POOL) || !equal(approval.calldata[1], TEST_DEPOSIT) ||
-      !equal(approval.calldata[2], 0) || !equal(payment.to, STRK) ||
-      !equal(payment.selector, hash.getSelectorFromName('transfer')) ||
-      !equal(payment.calldata[0], accountConfig.address) || !equal(payment.calldata[1], FEE) ||
-      !equal(payment.calldata[2], 0)) {
-    throw new Error('Signed calls differ from the exact test deposit and fee');
-  }
-  if (BigInt((await rpc.callContract({ contractAddress: TEST_DEPOSITOR,
-    entrypoint: 'is_valid_outside_execution_nonce', calldata: [execution.nonce] }, 'latest'))[0]) !== 1n) {
-    throw new Error('Signed payment nonce has already been used');
-  }
-  const read = (contractAddress, entrypoint, calldata = []) => rpc.callContract({ contractAddress, entrypoint, calldata }, 'latest');
-  const [fee] = await read(POOL, 'get_fee_amount');
-  const [collector] = await read(POOL, 'get_fee_collector');
-  const [hasGovernor] = await read(POOL, 'has_role', [GOVERNOR_ROLE, accountConfig.address]);
-  const [allowanceLow, allowanceHigh] = await read(STRK, 'allowance', [accountConfig.address, POOL]);
-  if (BigInt(fee) !== 0n || BigInt(collector) !== 0n || BigInt(hasGovernor) !== 1n ||
-      BigInt(allowanceLow) + (BigInt(allowanceHigh) << 128n) !== 0n) {
-    throw new Error('Depositor-paid fee preconditions changed');
-  }
-  return [
-    ...outsideExecution.buildExecuteFromOutsideCall(signedPayment),
-    { contractAddress: STRK, entrypoint: 'approve', calldata: [POOL, FEE.toString(), '0'] },
-    { contractAddress: POOL, entrypoint: 'set_fee_collector', calldata: [FEE_COLLECTOR] },
-    { contractAddress: POOL, entrypoint: 'set_fee_amount', calldata: [FEE.toString()] },
-    provenCall,
-    { contractAddress: POOL, entrypoint: 'set_fee_amount', calldata: ['0'] },
-    { contractAddress: POOL, entrypoint: 'set_fee_collector', calldata: ['0'] },
-    { contractAddress: POOL, entrypoint: 'renounce', calldata: [GOVERNOR_ROLE] },
-  ];
-}
-
 async function privateTokenFeeCalls(provenCall, signedApproval) {
   const decoded = new CallData(poolArtifact.abi).decodeParameters(
     'core::array::Span::<privacy::actions::ServerAction>', provenCall.calldata);
@@ -168,7 +95,7 @@ async function privateTokenFeeCalls(provenCall, signedApproval) {
     entrypoint: 'is_valid_outside_execution_nonce', calldata: [execution.nonce] }, 'latest');
   const [poolFee] = await rpc.callContract({ contractAddress: POOL, entrypoint: 'get_fee_amount', calldata: [] }, 'latest');
   const [poolCollector] = await rpc.callContract({ contractAddress: POOL, entrypoint: 'get_fee_collector', calldata: [] }, 'latest');
-  if (BigInt(nonceValid) !== 1n || BigInt(poolFee) !== 0n || BigInt(poolCollector) !== 0n) {
+  if (BigInt(nonceValid) !== 1n || BigInt(poolFee) !== 0n || BigInt(poolCollector) !== BigInt(FEE_COLLECTOR)) {
     throw new Error('Outside nonce or pool fee state changed');
   }
   return { calls: [...outsideExecution.buildExecuteFromOutsideCall(signedApproval), provenCall],
@@ -186,8 +113,7 @@ const server = createServer(async (req, res) => {
       collector: FEE_COLLECTOR, basisPoints: Number(FEE_BPS), tokens: TOKENS });
     return;
   }
-  if (req.method !== 'POST' || !['/submit', '/submit-fee-deposit', '/submit-depositor-paid-strk',
-    '/submit-private-token-fee'].includes(req.url)) {
+  if (req.method !== 'POST' || !['/submit', '/submit-private-token-fee'].includes(req.url)) {
     response(res, 404, { error: 'Not found' });
     return;
   }
@@ -207,15 +133,14 @@ const server = createServer(async (req, res) => {
     const head = await rpc.getBlockNumber();
     const provingBlock = Number(BigInt(proof.proofFacts[4]));
     if (head < provingBlock + 10 || head >= provingBlock + 450) throw new Error('Proof block is too new or expired');
-    const isFeeDeposit = req.url === '/submit-fee-deposit';
-    const isDepositorPaid = req.url === '/submit-depositor-paid-strk';
     const isPrivateTokenFee = req.url === '/submit-private-token-fee';
+    if (!isPrivateTokenFee) rejectUnpaidDepositActions(new CallData(poolArtifact.abi).decodeParameters(
+      'core::array::Span::<privacy::actions::ServerAction>', call.calldata));
     const privateFee = isPrivateTokenFee ? await privateTokenFeeCalls(call, payload.signedApproval) : null;
-    const calls = privateFee?.calls ?? (isDepositorPaid ? await depositorPaidCalls(call, payload.signedPayment) :
-      isFeeDeposit ? await feeDepositCalls(call) : call);
+    const calls = privateFee?.calls ?? call;
     const tx = await relayer.execute(calls, { tip: 0n, proof: proof.data, proofFacts: proof.proofFacts });
     response(res, 200, { transactionHash: tx.transaction_hash, relayer: accountConfig.address,
-      feeDeposit: isFeeDeposit, depositorPaid: isDepositorPaid, privateTokenFee: privateFee?.fee });
+      privateTokenFee: privateFee?.fee });
     console.log(`Submitted ${tx.transaction_hash}`);
   } catch (error) {
     const detail = String(error.message).replace(/[A-Za-z0-9+/]{160,}={0,2}/g, '[proof omitted]').slice(-700);

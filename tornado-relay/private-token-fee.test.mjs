@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { FEE_COLLECTOR, TOKENS, feeFor, inspectDepositActions } from './private-token-fee.mjs';
+import { FEE_COLLECTOR, TOKENS, feeFor, inspectDepositActions, rejectUnpaidDepositActions } from './private-token-fee.mjs';
 
 const depositor = '0x123';
 const token = TOKENS[2].address;
@@ -39,4 +39,16 @@ test('rejects missing, diverted, or duplicated fees and unrelated actions', () =
   assert.throws(() => inspectDepositActions(actions(1000, 10, { token: TOKENS[0].address }), depositor), /do not match/);
   assert.throws(() => inspectDepositActions([...actions(1000, 10), ...actions(1000, 10)], depositor), /Expected one/);
   assert.throws(() => inspectDepositActions([...actions(1000, 10), { variant: { Invoke: {} } }], depositor), /Unexpected action/);
+});
+
+test('generic relay accepts withdrawals but rejects every inbound action', () => {
+  rejectUnpaidDepositActions([
+    { variant: { WriteOnce: {} } },
+    { variant: { TransferTo: {} } },
+    { variant: { EmitWithdrawal: {} } },
+    { variant: { EmitEncNoteCreated: {} } },
+  ]);
+  for (const name of ['TransferFrom', 'EmitDeposit', 'EmitOpenNoteCreated', 'Invoke', 'InvokeWithComputation']) {
+    assert.throws(() => rejectUnpaidDepositActions([{ variant: { [name]: {} } }]), /private token fee route/);
+  }
 });
