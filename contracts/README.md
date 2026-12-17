@@ -11,7 +11,7 @@ The `final_tests_token` package was created for the cross-token test.
 | --- | --- | --- |
 | [`privacy`](privacy/) | Privacy pool account contract, including caller-paid pool fees | Deployed; deposit, withdrawal, and fee deposit completed |
 | [`shadow_account_anonymizer`](shadow_account_anonymizer/) | Shadow account anonymizer | Included from source; not deployed in these tests |
-| [`ekubo_swap_anonymizer`](ekubo_swap_anonymizer/) | Ekubo swap anonymizer | Included from source; not deployed in these tests |
+| [`ekubo_swap_anonymizer`](ekubo_swap_anonymizer/) | Ekubo swap anonymizer | Deployed on Sepolia for proof backed STRK to ETH swaps through Ekubo test liquidity |
 | [`vesu_lending_anonymizer`](vesu_lending_anonymizer/) | Vesu lending anonymizer | Included from source; not deployed in these tests |
 | [`final_tests_token`](final_tests_token/) | Owner-minted FTT token and 1:1 mock STRK-to-FTT swap | Deployed; proof-backed deposit, swap, and FTT withdrawal completed |
 

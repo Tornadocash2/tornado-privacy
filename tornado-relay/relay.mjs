@@ -5,6 +5,7 @@ import { Account, CallData, RpcProvider, constants, hash, outsideExecution } fro
 import poolArtifact from '../target/release/privacy_Privacy.contract_class.json';
 import { FEE_BPS, FEE_COLLECTOR, TOKENS, inspectDepositActions, rejectUnpaidDepositActions, validateSignedApproval } from './private-token-fee.mjs';
 import { TEST_SWAP, TEST_SWAP_CLASS, TEST_BTC, inspectTestSwapActions } from './private-test-swap.mjs';
+import { STRK, inspectEkuboSwapActions, quoteEkubo } from './private-ekubo-swap.mjs';
 
 const POOL = '0x01ddf86198ccd47eb5f0e7968f3921c79f5651908f5a8092be627d8681353095';
 const POOL_CLASS = '0x4b9ec2a4e47af4b9e9cd6f5ba8bcef86aeb4c648b52af08607bf8379ccfac43';
@@ -90,6 +91,8 @@ async function privateTokenFeeCalls(provenCall, signedApproval) {
 }
 
 let submitting = false;
+let quoting = false;
+const quoteSelector = hash.getSelectorFromName('clear_minimum');
 const server = createServer(async (req, res) => {
   if (req.method === 'GET' && req.url === '/health') {
     response(res, 200, { status: 'ready', chain: 'SN_SEPOLIA', pool: POOL, relayer: accountConfig.address, busy: submitting });
@@ -100,7 +103,8 @@ const server = createServer(async (req, res) => {
       collector: FEE_COLLECTOR, basisPoints: Number(FEE_BPS), tokens: TOKENS });
     return;
   }
-  if (req.method !== 'POST' || !['/submit', '/submit-private-token-fee', '/submit-test-swap'].includes(req.url)) {
+  if (req.method !== 'POST' || !['/submit', '/submit-private-token-fee', '/submit-test-swap',
+    '/quote-ekubo', '/submit-ekubo-swap'].includes(req.url)) {
     response(res, 404, { error: 'Not found' });
     return;
   }
@@ -108,7 +112,20 @@ const server = createServer(async (req, res) => {
     response(res, 401, { error: 'Unauthorized' });
     return;
   }
-  if (submitting) {
+  if (req.url === '/quote-ekubo') {
+    if (submitting || quoting) { response(res, 409, { error: 'Relayer is busy' }); return; }
+    quoting = true;
+    try {
+      const { amount } = await readBody(req);
+      if (!/^[0-9]{1,19}$/.test(String(amount))) throw new Error('Invalid STRK amount');
+      const quote = await quoteEkubo(rpc, relayer, amount, { selector: quoteSelector });
+      response(res, 200, quote);
+    } catch (error) {
+      response(res, 400, { error: String(error.message).slice(0, 240) });
+    } finally { quoting = false; }
+    return;
+  }
+  if (submitting || quoting) {
     response(res, 409, { error: 'Relayer is busy' });
     return;
   }
@@ -122,9 +139,23 @@ const server = createServer(async (req, res) => {
     if (head < provingBlock + 10 || head >= provingBlock + 450) throw new Error('Proof block is too new or expired');
     const isPrivateTokenFee = req.url === '/submit-private-token-fee';
     const isTestSwap = req.url === '/submit-test-swap';
+    const isEkuboSwap = req.url === '/submit-ekubo-swap';
     const actions = new CallData(poolArtifact.abi).decodeParameters(
       'core::array::Span::<privacy::actions::ServerAction>', call.calldata);
-    if (isTestSwap) {
+    if (isEkuboSwap) {
+      const { amount, minimum } = inspectEkuboSwapActions(actions);
+      const quote = await quoteEkubo(rpc, relayer, amount, { selector: quoteSelector });
+      const fresh = BigInt(quote.expectedGross);
+      if (minimum > fresh || minimum < fresh * 95n / 100n) {
+        throw new Error('Ekubo quote moved beyond the permitted 5% range. Review a fresh quote.');
+      }
+      if (BigInt((await rpc.callContract({ contractAddress: POOL, entrypoint: 'get_fee_collector' }, 'latest'))[0]) !== BigInt(FEE_COLLECTOR) ||
+          BigInt((await rpc.callContract({ contractAddress: POOL, entrypoint: 'get_fee_amount' }, 'latest'))[0]) !== 0n) {
+        throw new Error('Pool fee policy changed');
+      }
+      const [low, high] = await rpc.callContract({ contractAddress: STRK, entrypoint: 'balance_of', calldata: [POOL] }, 'latest');
+      if (BigInt(low) + (BigInt(high) << 128n) < amount) throw new Error('Pool STRK balance is too low');
+    } else if (isTestSwap) {
       const { amount } = inspectTestSwapActions(actions);
       if (BigInt(await rpc.getClassHashAt(TEST_SWAP, 'latest')) !== BigInt(TEST_SWAP_CLASS) ||
           BigInt((await rpc.callContract({ contractAddress: POOL, entrypoint: 'get_fee_collector' }, 'latest'))[0]) !== BigInt(FEE_COLLECTOR) ||

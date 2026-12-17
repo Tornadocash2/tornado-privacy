@@ -1,0 +1,7 @@
+{
+  "chain": "SN_SEPOLIA",
+  "executor": "0xdb6ae52f7c8074f40a0647c2c5938a31682834055e9c63fa4b3de3044216c2",
+  "classHash": "0x202a0e4bd391f9f2191378807dbd7f7d8975384efc073072bde96d614a46605",
+  "declareTransaction": "0xb50310002cfcbe2a93618872c2593c36d4780388b56663b8111092888844e3",
+  "deploymentTransaction": "0x1564b5d4af79ea579a0b0e584f9d90f120c2e236ee5e2bf4881d1d57bada93c"
+}
