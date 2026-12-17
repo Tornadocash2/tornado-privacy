@@ -4,6 +4,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { Account, CallData, RpcProvider, constants, hash, outsideExecution } from 'starknet';
 import poolArtifact from '../target/release/privacy_Privacy.contract_class.json';
 import { FEE_BPS, FEE_COLLECTOR, TOKENS, inspectDepositActions, rejectUnpaidDepositActions, validateSignedApproval } from './private-token-fee.mjs';
+import { TEST_SWAP, TEST_SWAP_CLASS, TEST_BTC, inspectTestSwapActions } from './private-test-swap.mjs';
 
 const POOL = '0x01ddf86198ccd47eb5f0e7968f3921c79f5651908f5a8092be627d8681353095';
 const POOL_CLASS = '0x4b9ec2a4e47af4b9e9cd6f5ba8bcef86aeb4c648b52af08607bf8379ccfac43';
@@ -99,7 +100,7 @@ const server = createServer(async (req, res) => {
       collector: FEE_COLLECTOR, basisPoints: Number(FEE_BPS), tokens: TOKENS });
     return;
   }
-  if (req.method !== 'POST' || !['/submit', '/submit-private-token-fee'].includes(req.url)) {
+  if (req.method !== 'POST' || !['/submit', '/submit-private-token-fee', '/submit-test-swap'].includes(req.url)) {
     response(res, 404, { error: 'Not found' });
     return;
   }
@@ -120,8 +121,20 @@ const server = createServer(async (req, res) => {
     const provingBlock = Number(BigInt(proof.proofFacts[4]));
     if (head < provingBlock + 10 || head >= provingBlock + 450) throw new Error('Proof block is too new or expired');
     const isPrivateTokenFee = req.url === '/submit-private-token-fee';
-    if (!isPrivateTokenFee) rejectUnpaidDepositActions(new CallData(poolArtifact.abi).decodeParameters(
-      'core::array::Span::<privacy::actions::ServerAction>', call.calldata));
+    const isTestSwap = req.url === '/submit-test-swap';
+    const actions = new CallData(poolArtifact.abi).decodeParameters(
+      'core::array::Span::<privacy::actions::ServerAction>', call.calldata);
+    if (isTestSwap) {
+      const { amount } = inspectTestSwapActions(actions);
+      if (BigInt(await rpc.getClassHashAt(TEST_SWAP, 'latest')) !== BigInt(TEST_SWAP_CLASS) ||
+          BigInt((await rpc.callContract({ contractAddress: POOL, entrypoint: 'get_fee_collector' }, 'latest'))[0]) !== BigInt(FEE_COLLECTOR) ||
+          BigInt((await rpc.callContract({ contractAddress: POOL, entrypoint: 'get_fee_amount' }, 'latest'))[0]) !== 0n) {
+        throw new Error('Test swap or pool fee policy changed');
+      }
+      const [low, high] = await rpc.callContract({ contractAddress: TEST_BTC, entrypoint: 'balance_of', calldata: [TEST_SWAP] }, 'latest');
+      const available = BigInt(low) + (BigInt(high) << 128n);
+      if (available < amount) throw new Error('Test swap has insufficient TestBTC liquidity');
+    } else if (!isPrivateTokenFee) rejectUnpaidDepositActions(actions);
     const privateFee = isPrivateTokenFee ? await privateTokenFeeCalls(call, payload.signedApproval) : null;
     const calls = privateFee?.calls ?? call;
     const tx = await relayer.execute(calls, { tip: 0n, proof: proof.data, proofFacts: proof.proofFacts });
