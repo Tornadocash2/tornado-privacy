@@ -5,7 +5,7 @@ import { compute_note_id } from '../../sdk/dist/utils/hashes.js';
 import poolArtifact from '../../target/release/privacy_Privacy.contract_class.json';
 import { FEE_BPS, FEE_COLLECTOR, TOKENS, feeFor } from '../../tornado-relay/private-token-fee.mjs';
 import { derivePublicKey, generateRandom } from '../../sdk/dist/utils/crypto.js';
-import { watchWalletChoices, connectWallet, currentWallet, downloadJson, proofSigner, within } from './wallet.js';
+import { watchWalletChoices, connectWallet, currentWallet, downloadJson, proofSigner } from './wallet.js';
 
 const POOL = '0x01ddf86198ccd47eb5f0e7968f3921c79f5651908f5a8092be627d8681353095';
 const POOL_CLASS = '0x4b9ec2a4e47af4b9e9cd6f5ba8bcef86aeb4c648b52af08607bf8379ccfac43';
@@ -30,7 +30,7 @@ const el = {
   confirm: $('deposit-confirm-button'),
 };
 const state = { credentials: null, noteAccount: null, policy: null, busy: false, notePackage: null,
-  registeredKey: null, recoveryDownloaded: false };
+  recoveryDownloaded: false };
 const same = (a, b) => a != null && b != null && BigInt(a) === BigInt(b);
 const hex = value => `0x${BigInt(value).toString(16)}`;
 const format = value => {
@@ -123,9 +123,11 @@ function parseCredentials(data) {
     throw new Error('Choose a Starknet Sepolia test account or note file.');
   }
   const setup = data.format === 'tornado-note-setup-v1';
+  const walletTransfer = setup && data.fundingMode === 'wallet-transfer';
   const address = setup ? data.depositorAddress : data.address ?? data.recipientAddress;
   const privateKey = setup ? null : data.privateKey ?? data.recipientAccountPrivateKey;
-  const viewingKey = setup ? data.depositorViewingKey : data.viewingKey ?? data.recipientViewingKey;
+  const viewingKey = walletTransfer ? data.recipientViewingKey :
+    setup ? data.depositorViewingKey : data.viewingKey ?? data.recipientViewingKey;
   if (![address, viewingKey].every(value => typeof value === 'string' && /^0x[0-9a-fA-F]+$/.test(value)) ||
       (privateKey != null && (typeof privateKey !== 'string' || !/^0x[0-9a-fA-F]+$/.test(privateKey)))) {
     throw new Error('The file needs an address and viewing key. Earlier test account files can include a private key.');
@@ -138,7 +140,7 @@ function parseCredentials(data) {
   const matchedToken = fileToken == null ? null : TOKENS.find(item => same(item.address, fileToken));
   if (fileToken != null && !matchedToken) throw new Error('This file names a token outside this test pool.');
   return { address: hex(address), privateKey, viewingKey, tokenAddress: matchedToken?.address,
-    noteAccount: setup ? parseNoteAccount(data) : null, setup };
+    noteAccount: setup ? parseNoteAccount(data) : null, setup, walletTransfer };
 }
 const rpc = () => new RpcProvider({ nodeUrl: `${location.origin}/rpc` });
 const balanceOf = async (provider, tokenAddress, address) => {
@@ -161,10 +163,14 @@ async function confirmed(provider, transactionHash) {
   if (!receipt.isSuccess()) throw new Error(`Transaction ${transactionHash} failed on Sepolia.`);
   return receipt;
 }
-async function stableNoteBlock(provider, noteAccount, requireRegistration) {
+async function stableNoteBlock(provider, noteAccount, requireRegistration, atLeastBlock = 0) {
   const expectedKey = derivePublicKey(BigInt(noteAccount.viewingKey));
   for (let attempt = 0; attempt < 180; attempt++) {
     const block = await provider.getBlockNumber() - 12;
+    if (block < atLeastBlock) {
+      await new Promise(resolve => setTimeout(resolve, 10_000));
+      continue;
+    }
     try {
       const classHash = await provider.getClassHashAt(noteAccount.address, block);
       if (same(classHash, OZ_ACCOUNT_CLASS) && (!requireRegistration ||
@@ -265,34 +271,22 @@ el.connectWallet.addEventListener('click', async () => {
   el.connectWallet.textContent = 'Connecting…';
   el.connectStatus.classList.remove('error', 'success');
   el.connectStatus.textContent = currentWallet()?.id === el.walletChoice.value ?
-    'Retrying the pool key check…' : 'Waiting for wallet approval…';
+    'Preparing a fresh note account…' : 'Waiting for wallet approval…';
   try {
     if (!el.walletChoice.value) throw new Error('Select an installed wallet extension.');
     const wallet = currentWallet()?.id === el.walletChoice.value ? currentWallet() :
       await connectWallet(el.walletChoice.value);
     el.connectWallet.textContent = 'Connected';
-    el.connectStatus.textContent = 'Wallet approved. Checking its pool registration…';
-    const [registered] = await within(poolCall(rpc(), 'get_public_key', [wallet.address]),
-      25_000, 'The pool key check timed out. The wallet is connected; try again.');
-    state.registeredKey = BigInt(registered);
-    state.credentials = null;
-    state.noteAccount = null;
+    el.connectStatus.textContent = 'Wallet approved. Creating a fresh note account…';
     state.recoveryDownloaded = false;
     el.recoveryConfirmed.checked = false;
-    el.existingKeyHelp.classList.toggle('hidden', state.registeredKey === 0n);
-    el.recovery.classList.toggle('hidden', state.registeredKey !== 0n);
-    if (state.registeredKey === 0n) {
-      const bytes = new Uint8Array(32); crypto.getRandomValues(bytes);
-      let value = 0n; for (const byte of bytes) value = (value << 8n) + BigInt(byte);
-      const viewingKey = hex(value % (ec.starkCurve.CURVE.n / 2n - 1n) + 1n);
-      state.credentials = { address: wallet.address, viewingKey };
-      state.noteAccount = newNoteAccount();
-      status('Wallet connected. Download and save the note setup file before depositing.');
-      el.connectStatus.textContent = 'Connected. Save the note setup file below before depositing.';
-    } else {
-      status('Wallet connected. Load its existing Tornado recovery or note file, then save a new note setup file.');
-      el.connectStatus.textContent = 'Connected. Load your existing recovery or note file below.';
-    }
+    el.existingKeyHelp.classList.add('hidden');
+    el.recovery.classList.remove('hidden');
+    state.noteAccount = newNoteAccount();
+    state.credentials = { address: wallet.address, viewingKey: state.noteAccount.viewingKey,
+      walletTransfer: true };
+    status('Wallet connected. Download and save the fresh note setup file before depositing.');
+    el.connectStatus.textContent = 'Connected. Save the note setup file below before depositing.';
     el.address.textContent = wallet.address;
     el.accountDetails.classList.remove('hidden');
     el.connectWallet.textContent = 'Connected';
@@ -302,7 +296,7 @@ el.connectWallet.addEventListener('click', async () => {
     const message = error.message || 'Wallet connection failed.';
     el.connectStatus.textContent = message;
     el.connectStatus.classList.add('error');
-    el.connectWallet.textContent = currentWallet() ? 'Retry pool check' : 'Connect wallet';
+    el.connectWallet.textContent = currentWallet() ? 'Try again' : 'Connect wallet';
     status(message, 'error');
   } finally { el.connectWallet.disabled = false; }
 });
@@ -312,16 +306,18 @@ window.addEventListener('tornado-wallet-changed', () => {
   state.noteAccount = null;
   state.recoveryDownloaded = false; el.recoveryConfirmed.checked = false;
   el.connectWallet.textContent = 'Connect wallet'; updateReviewButton();
-  el.connectStatus.textContent = 'Wallet changed. Reconnect and load the matching recovery file.';
+  el.connectStatus.textContent = 'Wallet changed. Reconnect to make a deposit.';
   el.connectStatus.classList.remove('success'); el.connectStatus.classList.add('error');
-  status('Wallet changed. Reconnect and load the matching recovery file.', 'error');
+  status('Wallet changed. Reconnect to make a deposit.', 'error');
 });
 el.saveRecovery.addEventListener('click', () => {
   if (!state.credentials || !state.noteAccount ||
       (!state.credentials.privateKey && !same(currentWallet()?.address, state.credentials.address))) return;
   downloadJson({ format: 'tornado-note-setup-v1', network: 'Starknet Sepolia', poolAddress: POOL,
     tokenAddress: token().address, tokenSymbol: token().symbol,
-    depositorAddress: state.credentials.address, depositorViewingKey: state.credentials.viewingKey,
+    depositorAddress: state.credentials.address,
+    ...(state.credentials.walletTransfer ? { fundingMode: 'wallet-transfer' } :
+      { depositorViewingKey: state.credentials.viewingKey }),
     recipientAddress: state.noteAccount.address, recipientAccountPrivateKey: state.noteAccount.privateKey,
     recipientViewingKey: state.noteAccount.viewingKey, publicKey: state.noteAccount.publicKey,
     accountClassHash: OZ_ACCOUNT_CLASS, signingMode: 'note', recovery: true },
@@ -361,9 +357,12 @@ el.file.addEventListener('change', async () => {
       if (!currentWallet() || !same(currentWallet().address, credentials.address)) {
         throw new Error('Connect the wallet matching this recovery file.');
       }
-      const key = derivePublicKey(BigInt(credentials.viewingKey));
-      if (state.registeredKey !== 0n && !same(state.registeredKey, key)) {
-        throw new Error('This viewing key does not match the key registered for the wallet.');
+      if (!credentials.walletTransfer) {
+        const key = derivePublicKey(BigInt(credentials.viewingKey));
+        const [registered] = await poolCall(rpc(), 'get_public_key', [credentials.address]);
+        if (!same(registered, 0n) && !same(registered, key)) {
+          throw new Error('This viewing key does not match the key registered for the wallet.');
+        }
       }
       if (credentials.tokenAddress && !credentials.setup) {
         el.token.value = credentials.tokenAddress;
@@ -422,6 +421,7 @@ el.confirm.addEventListener('click', async () => {
   busy(true);
   const credentials = state.credentials;
   const noteAccount = state.noteAccount;
+  let submissionStarted = false;
   try {
     const { selected, gross, fee, net } = quote();
     const provider = rpc();
@@ -430,20 +430,47 @@ el.confirm.addEventListener('click', async () => {
         (!credentials.privateKey && (!wallet || !same(wallet.address, credentials.address)))) {
       throw new Error('Connect the matching wallet and save the note setup file first.');
     }
-    const account = wallet?.account ?? new Account({ provider, address: credentials.address, signer: credentials.privateKey, cairoVersion: '1' });
+    const fundingAccount = wallet?.account ?? new Account({ provider, address: credentials.address,
+      signer: credentials.privateKey, cairoVersion: '1' });
     status('Checking testnet account, token balance, and pool fee.');
-    if (await provider.getChainId() !== CHAIN_ID || !same(await provider.getClassHashAt(POOL, 'latest'), POOL_CLASS) ||
-        await account.getSnip9Version() !== '2') throw new Error('Unexpected pool or account. This account needs outside execution v2.');
+    if (await provider.getChainId() !== CHAIN_ID || !same(await provider.getClassHashAt(POOL, 'latest'), POOL_CLASS)) {
+      throw new Error('Unexpected Starknet network or pool.');
+    }
     if (!same((await poolCall(provider, 'get_fee_amount'))[0], 0n) ||
         !same((await poolCall(provider, 'get_fee_collector'))[0], FEE_COLLECTOR) ||
         !same((await poolCall(provider, 'get_trusted_relayer'))[0], RELAYER)) {
       throw new Error('The pool deposit gate or fee policy changed. Deposit stopped.');
     }
-    if (await balanceOf(provider, selected.address, credentials.address) < gross) {
-      throw new Error(`The wallet needs ${format(gross)} ${selected.symbol} for this deposit.`);
+    const alreadyFunded = credentials.walletTransfer ?
+      await balanceOf(provider, selected.address, noteAccount.address) : 0n;
+    const neededFromWallet = alreadyFunded < gross ? gross - alreadyFunded : 0n;
+    if (await balanceOf(provider, selected.address, credentials.address) < neededFromWallet) {
+      throw new Error(`The wallet needs ${format(neededFromWallet)} more ${selected.symbol} for this deposit.`);
     }
-    const { transfers: noteTransfers, provingBlock } = await prepareNoteAccount(provider, account, noteAccount);
-    const transfers = privateTransfers(provider,
+    const { transfers: noteTransfers } = await prepareNoteAccount(provider, fundingAccount, noteAccount);
+    const account = credentials.walletTransfer ? new Account({ provider, address: noteAccount.address,
+      signer: noteAccount.privateKey, cairoVersion: '1' }) : fundingAccount;
+    if (await account.getSnip9Version() !== '2') {
+      throw new Error('The deposit account needs outside execution v2.');
+    }
+    let fundingBlock = 0;
+    if (credentials.walletTransfer) {
+      const available = await balanceOf(provider, selected.address, noteAccount.address);
+      if (available < gross) {
+        const missing = gross - available;
+        status(`Moving ${format(missing)} ${selected.symbol} from your wallet to the saved note account. Approve the transfer in your wallet.`);
+        const funding = await fundingAccount.execute({ contractAddress: selected.address,
+          entrypoint: 'transfer', calldata: [noteAccount.address, missing.toString(), '0'] });
+        el.transactionLink.href = `https://sepolia.voyager.online/tx/${funding.transaction_hash}`;
+        el.transactionLink.classList.remove('hidden');
+        fundingBlock = (await confirmed(provider, funding.transaction_hash)).block_number;
+      }
+      if (await balanceOf(provider, selected.address, noteAccount.address) < gross) {
+        throw new Error('The note account did not receive the deposit tokens. Keep its setup file and retry.');
+      }
+    }
+    const provingBlock = await stableNoteBlock(provider, noteAccount, true, fundingBlock);
+    const transfers = credentials.walletTransfer ? noteTransfers : privateTransfers(provider,
       wallet ? { address: wallet.address, signer: proofSigner(wallet) } : account, credentials.viewingKey);
     status(`Generating the private deposit proof on the eight core VPS at block ${provingBlock}. This can take a few minutes.`);
     const { call, proof } = (await transfers.build({ autoRegister: true, autoSetup: true,
@@ -462,6 +489,7 @@ el.confirm.addEventListener('click', async () => {
     { contractAddress: selected.address, entrypoint: 'approve', calldata: [POOL, gross.toString(), '0'] }, '2');
     const signedApproval = { ...signed, signature: stark.signatureToHexArray(signed.signature) };
     status('Submitting the deposit and private 1% fee through the VPS relayer.');
+    submissionStarted = true;
     const relayResponse = await fetch(`${location.origin}/relay/submit-private-token-fee`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ call, proof: { data: proof.data, proofFacts: proof.proofFacts }, signedApproval }),
@@ -478,8 +506,9 @@ el.confirm.addEventListener('click', async () => {
     status('Deposit submitted. Waiting for Sepolia confirmation.');
     const receipt = await confirmed(provider, result.transactionHash);
     const poolEvents = receipt.events.filter(event => same(event.from_address, POOL));
+    const depositor = credentials.walletTransfer ? noteAccount.address : credentials.address;
     const depositEvent = poolEvents.find(event => same(event.keys[0], hash.getSelectorFromName('Deposit')) &&
-      same(event.keys[1], credentials.address) && same(event.keys[2], selected.address) && same(event.data[0], gross));
+      same(event.keys[1], depositor) && same(event.keys[2], selected.address) && same(event.data[0], gross));
     const feeEvent = poolEvents.find(event => same(event.keys[0], hash.getSelectorFromName('Withdrawal')) &&
       same(event.keys[1], FEE_COLLECTOR) && same(event.keys[2], selected.address) && same(event.data[3], fee));
     const created = poolEvents.find(event => same(event.keys[0], hash.getSelectorFromName('EncNoteCreated')));
@@ -510,7 +539,11 @@ el.confirm.addEventListener('click', async () => {
     state.recoveryDownloaded = false;
     el.recoveryConfirmed.checked = false;
     status(`${format(net)} ${selected.symbol} is private. Download the note file. It alone authorizes a withdrawal on another device.`, 'success');
-  } catch (error) { status(error.message || 'Deposit failed.', 'error'); }
+  } catch (error) {
+    status(`${error.message || 'Deposit failed.'} ${submissionStarted ?
+      'The relay may have accepted the deposit. Load the setup file on Withdraw and check its balance before retrying.' :
+      'If tokens moved to the note account, keep the setup file and retry this deposit.'}`, 'error');
+  }
   finally { busy(false); }
 });
 
