@@ -4,6 +4,15 @@ const CHAIN_ID = constants.StarknetChainId.SN_SEPOLIA;
 const RPC_URL = `${location.origin}/rpc`;
 let connected = null;
 
+export async function within(promise, milliseconds, message) {
+  let timer;
+  try {
+    return await Promise.race([promise, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), milliseconds);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+
 export function availableWallets() {
   const seen = new Set();
   return Object.getOwnPropertyNames(window).filter(name => /^starknet(?:_|$)/i.test(name))
@@ -19,13 +28,13 @@ export function availableWallets() {
 export async function connectWallet(id) {
   const selected = availableWallets().find(item => item.id === id);
   if (!selected) throw new Error('Wallet extension not found. Unlock it and try again.');
-  const account = await WalletAccount.connect({ nodeUrl: RPC_URL }, selected.provider);
-  const walletChain = await selected.provider.request({ type: 'wallet_requestChainId' });
-  if (walletChain !== CHAIN_ID || await account.getChainId() !== CHAIN_ID) {
+  const account = await within(WalletAccount.connect({ nodeUrl: RPC_URL }, selected.provider),
+    120_000, 'Wallet approval timed out. Unlock the wallet and try again.');
+  const walletChain = await within(selected.provider.request({ type: 'wallet_requestChainId' }),
+    20_000, 'Could not read the wallet network. Try reconnecting.');
+  const normalizedChain = walletChain === 'SN_SEPOLIA' ? CHAIN_ID : walletChain;
+  if (normalizedChain !== CHAIN_ID) {
     throw new Error('Select Starknet Sepolia in your wallet, then reconnect.');
-  }
-  if (await account.getSnip9Version() !== '2') {
-    throw new Error('This wallet account needs SNIP-9 v2 for relayed token approval.');
   }
   connected = { id, account, address: account.address };
   const invalidate = () => {

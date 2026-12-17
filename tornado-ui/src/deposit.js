@@ -5,7 +5,7 @@ import { compute_note_id } from '../../sdk/dist/utils/hashes.js';
 import poolArtifact from '../../target/release/privacy_Privacy.contract_class.json';
 import { FEE_BPS, FEE_COLLECTOR, TOKENS, feeFor } from '../../tornado-relay/private-token-fee.mjs';
 import { derivePublicKey } from '../../sdk/dist/utils/crypto.js';
-import { availableWallets, connectWallet, currentWallet, downloadJson, proofSigner } from './wallet.js';
+import { availableWallets, connectWallet, currentWallet, downloadJson, proofSigner, within } from './wallet.js';
 
 const POOL = '0x01ddf86198ccd47eb5f0e7968f3921c79f5651908f5a8092be627d8681353095';
 const POOL_CLASS = '0x4b9ec2a4e47af4b9e9cd6f5ba8bcef86aeb4c648b52af08607bf8379ccfac43';
@@ -17,6 +17,7 @@ const el = {
   depositTab: $('deposit-tab'), withdrawTab: $('withdraw-tab'), depositView: $('deposit-view'), withdrawView: $('withdraw-view'),
   file: $('deposit-account-file'), uploadTitle: $('deposit-upload-title'), accountDetails: $('deposit-account-details'),
   walletChoice: $('deposit-wallet-choice'), connectWallet: $('deposit-connect-wallet'),
+  connectStatus: $('deposit-connect-status'),
   recovery: $('deposit-recovery'), saveRecovery: $('deposit-save-recovery'),
   recoveryConfirmed: $('deposit-recovery-confirmed'), existingKeyHelp: $('deposit-existing-key-help'),
   address: $('deposit-address'), token: $('deposit-token'), amount: $('deposit-amount'), unit: $('deposit-unit'),
@@ -152,10 +153,20 @@ for (const item of availableWallets()) {
   el.walletChoice.append(option);
 }
 el.connectWallet.addEventListener('click', async () => {
+  if (el.connectWallet.disabled) return;
+  el.connectWallet.disabled = true;
+  el.connectWallet.textContent = 'Connecting…';
+  el.connectStatus.classList.remove('error', 'success');
+  el.connectStatus.textContent = currentWallet()?.id === el.walletChoice.value ?
+    'Retrying the pool key check…' : 'Waiting for wallet approval…';
   try {
     if (!el.walletChoice.value) throw new Error('Select an installed wallet extension.');
-    const wallet = await connectWallet(el.walletChoice.value);
-    const [registered] = await poolCall(rpc(), 'get_public_key', [wallet.address]);
+    const wallet = currentWallet()?.id === el.walletChoice.value ? currentWallet() :
+      await connectWallet(el.walletChoice.value);
+    el.connectWallet.textContent = 'Connected';
+    el.connectStatus.textContent = 'Wallet approved. Checking its pool registration…';
+    const [registered] = await within(poolCall(rpc(), 'get_public_key', [wallet.address]),
+      25_000, 'The pool key check timed out. The wallet is connected; try again.');
     state.registeredKey = BigInt(registered);
     state.credentials = null;
     state.recoveryDownloaded = false;
@@ -168,20 +179,31 @@ el.connectWallet.addEventListener('click', async () => {
       const viewingKey = hex(value % (ec.starkCurve.CURVE.n / 2n - 1n) + 1n);
       state.credentials = { address: wallet.address, viewingKey };
       status('Wallet connected. Download and save the recovery file before depositing.');
+      el.connectStatus.textContent = 'Connected. Download the recovery file below before depositing.';
     } else {
       status('Wallet connected. Load its existing Tornado recovery or note file.');
+      el.connectStatus.textContent = 'Connected. Load your existing recovery or note file below.';
     }
     el.address.textContent = wallet.address;
     el.accountDetails.classList.remove('hidden');
     el.connectWallet.textContent = 'Connected';
+    el.connectStatus.classList.add('success');
     updateReviewButton(); void refreshBalance();
-  } catch (error) { status(error.message || 'Wallet connection failed.', 'error'); }
+  } catch (error) {
+    const message = error.message || 'Wallet connection failed.';
+    el.connectStatus.textContent = message;
+    el.connectStatus.classList.add('error');
+    el.connectWallet.textContent = currentWallet() ? 'Retry pool check' : 'Connect wallet';
+    status(message, 'error');
+  } finally { el.connectWallet.disabled = false; }
 });
 window.addEventListener('tornado-wallet-changed', () => {
   if (currentWallet()) return;
   if (state.credentials && !state.credentials.privateKey) state.credentials = null;
   state.recoveryDownloaded = false; el.recoveryConfirmed.checked = false;
   el.connectWallet.textContent = 'Connect wallet'; updateReviewButton();
+  el.connectStatus.textContent = 'Wallet changed. Reconnect and load the matching recovery file.';
+  el.connectStatus.classList.remove('success'); el.connectStatus.classList.add('error');
   status('Wallet changed. Reconnect and load the matching recovery file.', 'error');
 });
 el.saveRecovery.addEventListener('click', () => {

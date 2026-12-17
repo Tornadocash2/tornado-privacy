@@ -22,6 +22,7 @@
             <section class="panel main-panel" aria-labelledby="deposit-title">
               <div class="panel-heading"><span class="step-badge">01</span><div><h2 id="deposit-title">Connect your wallet</h2><p>Connect a Starknet Sepolia wallet to authorize the deposit.</p></div></div>
               <div class="wallet-row"><select id="deposit-wallet-choice" aria-label="Wallet extension"><option value="">Select a wallet</option></select><button id="deposit-connect-wallet" class="button secondary" type="button">Connect wallet</button></div>
+              <p id="deposit-connect-status" class="field-note" role="status" aria-live="polite">Choose a wallet and connect.</p>
               <p class="field-note">Your wallet signs the deposit approval and private proof authorization. It never shares its signing key with this page.</p>
               <div id="deposit-recovery" class="hidden"><button id="deposit-save-recovery" class="button secondary" type="button">Download recovery file</button><p class="field-note">Save this private file before depositing. It holds the viewing key needed to find and withdraw your notes. Keep it private.</p><label class="recovery-check"><input id="deposit-recovery-confirmed" type="checkbox" /> I saved the recovery file</label></div>
               <p id="deposit-existing-key-help" class="field-note hidden">This wallet already has a registered viewing key. Load its Tornado recovery or note file below.</p>
