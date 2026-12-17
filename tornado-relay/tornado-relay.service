@@ -1,0 +1,20 @@
+[Unit]
+Description=Tornado Sepolia test transaction relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/tornado-relay
+EnvironmentFile=/etc/caddy/tornado-rpc.env
+ExecStart=/home/ubuntu/tornado-relay/node /home/ubuntu/tornado-relay/relay.mjs
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,354 @@
+import { Account, Contract, RpcProvider, constants, hash } from 'starknet';
+import { createPrivateTransfers, ProvingServiceProofProvider } from '../../sdk/dist/index.js';
+import { ContractDiscoveryProvider } from '../../sdk/dist/internal/contract-discovery.js';
+import { compute_nullifier } from '../../sdk/dist/utils/hashes.js';
+import poolArtifact from '../../target/release/privacy_Privacy.contract_class.json';
+import { TOKENS } from '../../tornado-relay/private-token-fee.mjs';
+import './style.css';
+
+const POOL = '0x01ddf86198ccd47eb5f0e7968f3921c79f5651908f5a8092be627d8681353095';
+const POOL_CLASS = '0x3b507b234b12bc858fa4bf66ad63fd18aaea60e69f5bf4cc79f4bd22e87f7c4';
+const TEST_BTC = '0x046c8595568ad2919e1c1df2acefa5dfa283042906997943cccd4b22f0499470';
+const STRK = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
+const UNIT = 10n ** 18n;
+const CHAIN_ID = constants.StarknetChainId.SN_SEPOLIA;
+const RPC_URL = `${location.origin}/rpc`;
+const PROVER_URL = `${location.origin}/prover`;
+
+// The public Sepolia RPC has a tight rate limit. Queue its requests in this tab.
+const normalFetch = window.fetch.bind(window);
+let previousRpc = Promise.resolve();
+window.fetch = (input, init) => {
+  const url = input instanceof Request ? input.url : String(input);
+  if (!url.startsWith(RPC_URL)) return normalFetch(input, init);
+  const current = previousRpc.catch(() => {}).then(async () => {
+    await new Promise(resolve => setTimeout(resolve, 850));
+    return normalFetch(input, init);
+  });
+  previousRpc = current;
+  return current;
+};
+
+const $ = id => document.getElementById(id);
+const elements = {
+  file: $('note-file'), find: $('find-note'), uploadTitle: $('upload-title'),
+  uploadSubtitle: $('upload-subtitle'), noteDetails: $('note-details'),
+  available: $('available-amount'), noteId: $('note-id'),
+  notePickerWrap: $('note-picker-wrap'), notePicker: $('note-picker'),
+  form: $('withdraw-form'), amount: $('amount'), maxAmount: $('max-amount'),
+  recipient: $('recipient'), useMax: $('use-max'), reviewButton: $('review-button'),
+  balanceLarge: $('balance-large'), remainingPreview: $('remaining-preview'),
+  statusPanel: $('status-panel'), statusText: $('status-text'),
+  txLink: $('transaction-link'), download: $('download-note'),
+  dialog: $('review-dialog'), reviewAmount: $('review-amount'),
+  reviewRecipient: $('review-recipient'), reviewRemaining: $('review-remaining'),
+  confirm: $('confirm-button'),
+  tokenLabel: $('withdraw-token-label'), amountUnit: $('withdraw-amount-unit'),
+  balanceUnit: $('withdraw-balance-unit'),
+};
+
+const state = { package: null, notes: [], note: null, exportNote: null, busy: false };
+const same = (a, b) => a != null && b != null && BigInt(a) === BigInt(b);
+const hex = value => `0x${BigInt(value).toString(16)}`;
+const short = value => `${hex(value).slice(0, 10)}…${hex(value).slice(-8)}`;
+const tokenFor = pkg => TOKENS.find(item => same(item.address, pkg?.tokenAddress ?? pkg?.testBTCToken ?? TEST_BTC));
+const format = value => {
+  const whole = value / UNIT;
+  const fractional = (value % UNIT).toString().padStart(18, '0').replace(/0+$/, '');
+  return fractional ? `${whole}.${fractional}` : String(whole);
+};
+const parseAmount = text => {
+  if (!/^(?:(?:0|[1-9]\d*)(?:\.\d{0,18})?|\.\d{1,18})$/.test(text.trim())) {
+    throw new Error('Enter an amount such as 0.03 or .03, with at most 18 decimal places.');
+  }
+  const [whole, fractional = ''] = text.trim().split('.');
+  const value = BigInt(whole || '0') * UNIT + BigInt(fractional.padEnd(18, '0') || '0');
+  if (value <= 0n) throw new Error('Withdrawal amount must be greater than zero.');
+  return value;
+};
+const validAddress = text => {
+  if (!/^0x[0-9a-fA-F]{1,64}$/.test(text.trim())) throw new Error('Enter a Starknet address beginning with 0x.');
+  const value = BigInt(text.trim());
+  if (value <= 0n || value >= 2n ** 251n) throw new Error('The receiving Starknet address is out of range.');
+  return hex(value);
+};
+const balanceOf = async (rpc, token, address) => {
+  const result = await rpc.callContract({ contractAddress: token, entrypoint: 'balance_of', calldata: [address] }, 'latest');
+  return BigInt(result[0]) + (BigInt(result[1]) << 128n);
+};
+const poolCall = (rpc, entrypoint, calldata = []) => rpc.callContract({ contractAddress: POOL, entrypoint, calldata }, 'latest');
+
+function status(message, kind = '') {
+  elements.statusPanel.classList.remove('hidden');
+  elements.statusText.className = kind;
+  elements.statusText.textContent = message;
+}
+function busy(value) {
+  state.busy = value;
+  elements.find.disabled = value || !state.package;
+  elements.reviewButton.disabled = value || !state.note;
+  elements.confirm.disabled = value;
+}
+function packageFor(note, prior, withdrawalTransaction = null) {
+  const selected = tokenFor(prior);
+  return {
+    network: 'Starknet Sepolia', poolAddress: POOL,
+    tokenAddress: selected.address, tokenSymbol: selected.symbol,
+    amountBaseUnits: String(note.amount),
+    ...(selected.symbol === 'TestBTC' ? { testBTCToken: selected.address, amountTestBTC: format(BigInt(note.amount)) } : {}),
+    noteId: hex(note.id), recipientAddress: prior.recipientAddress,
+    recipientAccountPrivateKey: prior.recipientAccountPrivateKey,
+    recipientViewingKey: prior.recipientViewingKey,
+    witness: {
+      channelKey: String(note.witness.channelKey),
+      nonce: Number(note.witness.nonce),
+      r: String(note.witness.r),
+    },
+    originalNoteId: prior.noteId,
+    ...(withdrawalTransaction ? { withdrawalTransaction } : {}),
+  };
+}
+function renderNote() {
+  const note = state.note;
+  elements.noteDetails.classList.toggle('hidden', !note);
+  elements.reviewButton.disabled = state.busy || !note;
+  if (!note) return;
+  const amount = BigInt(note.amount);
+  const selected = tokenFor(state.package);
+  elements.tokenLabel.textContent = selected.symbol;
+  elements.amountUnit.textContent = selected.symbol;
+  elements.balanceUnit.textContent = selected.symbol;
+  elements.available.textContent = `${format(amount)} ${selected.symbol}`;
+  elements.noteId.textContent = short(note.id);
+  elements.balanceLarge.textContent = format(amount);
+  elements.maxAmount.textContent = format(amount);
+  renderPreview();
+}
+function renderPreview() {
+  if (!state.note) return;
+  try {
+    const amount = parseAmount(elements.amount.value);
+    const available = BigInt(state.note.amount);
+    elements.remainingPreview.textContent = amount <= available ? `${format(available - amount)} ${tokenFor(state.package).symbol}` : 'Exceeds balance';
+  } catch { elements.remainingPreview.textContent = '—'; }
+}
+function offerDownload(pkg, message) {
+  state.exportNote = pkg;
+  elements.download.classList.remove('hidden');
+  status(message, 'success');
+}
+function validatePackage(pkg) {
+  if (!pkg || pkg.network !== 'Starknet Sepolia' || !same(pkg.poolAddress, POOL) ||
+      !(pkg.tokenAddress || pkg.testBTCToken) ||
+      !tokenFor(pkg) || !pkg.recipientAddress ||
+      !pkg.recipientAccountPrivateKey || !pkg.recipientViewingKey) {
+    throw new Error('This is not a supported Tornado Sepolia private note file.');
+  }
+  validAddress(pkg.recipientAddress);
+  BigInt(pkg.recipientAccountPrivateKey);
+  BigInt(pkg.recipientViewingKey);
+}
+function makeClient(pkg) {
+  const rpc = new RpcProvider({ nodeUrl: RPC_URL });
+  const account = new Account({
+    provider: rpc, address: pkg.recipientAddress,
+    signer: pkg.recipientAccountPrivateKey, cairoVersion: '1',
+  });
+  const pool = new Contract({ abi: poolArtifact.abi, address: POOL, providerOrAccount: rpc });
+  const transfers = createPrivateTransfers({
+    account,
+    viewingKeyProvider: { getViewingKey: async () => BigInt(pkg.recipientViewingKey) },
+    provingProvider: new ProvingServiceProofProvider(PROVER_URL, CHAIN_ID, {
+      requestTimeoutMs: 1_800_000, retry: { maxRetries: 0 },
+    }),
+    discoveryProvider: new ContractDiscoveryProvider(pool),
+    poolContractAddress: POOL,
+  });
+  return { rpc, account, transfers };
+}
+async function discover(pkg, rpc, transfers) {
+  const chain = await rpc.getChainId();
+  if (chain !== CHAIN_ID || !same(await rpc.getClassHashAt(POOL, 'latest'), POOL_CLASS)) {
+    throw new Error('The RPC is not connected to the expected Tornado Sepolia pool.');
+  }
+  const discovered = await transfers.discoverNotes();
+  const tokenAddress = tokenFor(pkg).address;
+  return discovered.notes.get(tokenAddress) ?? discovered.notes.get(BigInt(tokenAddress)) ?? [];
+}
+
+elements.file.addEventListener('change', async () => {
+  state.package = null; state.note = null; state.notes = []; state.exportNote = null;
+  elements.download.classList.add('hidden');
+  elements.notePickerWrap.classList.add('hidden');
+  elements.noteDetails.classList.add('hidden');
+  elements.reviewButton.disabled = true;
+  const file = elements.file.files?.[0];
+  if (!file) return;
+  try {
+    if (file.size > 1_000_000) throw new Error('The note file is too large.');
+    const pkg = JSON.parse(await file.text());
+    validatePackage(pkg);
+    state.package = pkg;
+    elements.uploadTitle.textContent = file.name;
+    elements.uploadSubtitle.textContent = 'Loaded in this tab only';
+    elements.find.disabled = false;
+    status('Note file loaded. Select “Find available balance” to check its unspent notes.');
+  } catch (error) { status(error.message || 'Could not read the note file.', 'error'); }
+});
+
+elements.find.addEventListener('click', async () => {
+  if (!state.package || state.busy) return;
+  busy(true);
+  try {
+    status(`Checking the pool and discovering unspent ${tokenFor(state.package).symbol} notes. This can take a minute.`);
+    const { rpc, transfers } = makeClient(state.package);
+    const notes = await discover(state.package, rpc, transfers);
+    state.notes = notes.filter(note => note.open === false && BigInt(note.amount) > 0n);
+    if (!state.notes.length) throw new Error(`No unspent private ${tokenFor(state.package).symbol} notes were found for this account.`);
+    elements.notePicker.replaceChildren();
+    for (const note of state.notes) {
+      const option = document.createElement('option');
+      option.value = hex(note.id);
+      option.textContent = `${format(BigInt(note.amount))} ${tokenFor(state.package).symbol} · ${short(note.id)}`;
+      elements.notePicker.append(option);
+    }
+    const exact = state.notes.find(note => same(note.id, state.package.noteId));
+    state.note = exact ?? (state.notes.length === 1 ? state.notes[0] : null);
+    elements.notePickerWrap.classList.toggle('hidden', state.notes.length < 2);
+    if (state.note) elements.notePicker.value = hex(state.note.id);
+    renderNote();
+    if (state.note && !exact) {
+      offerDownload(packageFor(state.note, state.package), 'The uploaded note was spent. A newer unspent note was found. Download its updated note file before continuing.');
+    } else {
+      status(state.note ? 'Unspent note found. Enter an amount and receiving address.' : 'Choose the note you want to spend.');
+    }
+  } catch (error) { status(error.message || 'Could not discover notes.', 'error'); }
+  finally { busy(false); }
+});
+
+elements.notePicker.addEventListener('change', () => {
+  state.note = state.notes.find(note => same(note.id, elements.notePicker.value)) ?? null;
+  renderNote();
+  if (state.note && !same(state.note.id, state.package.noteId)) {
+    offerDownload(packageFor(state.note, state.package), 'Selected note differs from the uploaded file. Download an updated note file before continuing.');
+  }
+});
+elements.amount.addEventListener('input', renderPreview);
+elements.useMax.addEventListener('click', () => {
+  if (!state.note) return;
+  elements.amount.value = format(BigInt(state.note.amount));
+  renderPreview();
+});
+
+elements.form.addEventListener('submit', event => {
+  event.preventDefault();
+  try {
+    if (!state.note || !state.package) throw new Error('Load an unspent note first.');
+    const amount = parseAmount(elements.amount.value);
+    if (amount > BigInt(state.note.amount)) throw new Error('Amount exceeds the private note balance.');
+    const recipient = validAddress(elements.recipient.value);
+    elements.reviewAmount.textContent = `${format(amount)} ${tokenFor(state.package).symbol}`;
+    elements.reviewRecipient.textContent = recipient;
+    elements.reviewRemaining.textContent = `${format(BigInt(state.note.amount) - amount)} ${tokenFor(state.package).symbol}`;
+    elements.dialog.showModal();
+  } catch (error) { status(error.message, 'error'); }
+});
+
+elements.confirm.addEventListener('click', async () => {
+  if (state.busy || !state.note || !state.package) return;
+  const pkg = state.package;
+  const selected = tokenFor(pkg);
+  const note = state.note;
+  const amount = parseAmount(elements.amount.value);
+  const recipient = validAddress(elements.recipient.value);
+  const remainder = BigInt(note.amount) - amount;
+  elements.dialog.close();
+  busy(true);
+  try {
+    const { rpc, account, transfers } = makeClient(pkg);
+    status('Checking the note, pool fee, and test STRK gas balance.');
+    if (await rpc.getChainId() !== CHAIN_ID || !same(await rpc.getClassHashAt(POOL, 'latest'), POOL_CLASS)) {
+      throw new Error('Unexpected Starknet chain or pool contract.');
+    }
+    const nullifier = compute_nullifier(BigInt(note.witness.channelKey), BigInt(selected.address), note.witness.nonce, BigInt(pkg.recipientViewingKey));
+    const spent = (await poolCall(rpc, 'nullifier_exists', [String(nullifier)]))[0];
+    const fee = (await poolCall(rpc, 'get_fee_amount'))[0];
+    const gas = await balanceOf(rpc, STRK, pkg.recipientAddress);
+    if (!same(spent, 0n)) throw new Error('This private note has already been spent. Find available balance again.');
+    if (!same(fee, 0n)) throw new Error('The pool fee changed. Withdrawal stopped before proof generation.');
+    if (gas < 4n * UNIT) throw new Error(`The note holder needs more test STRK for gas. Current balance: ${format(gas)} STRK.`);
+    if ((await balanceOf(rpc, selected.address, POOL)) < BigInt(note.amount)) throw new Error(`Pool ${selected.symbol} balance is too low.`);
+    const destinationBefore = await balanceOf(rpc, selected.address, recipient);
+    const head = await rpc.getBlockNumber();
+    const provingBlock = head - 12;
+    status(`Generating the STARK proof on the eight core VPS at block ${provingBlock}. This can take a few minutes.`);
+    const { call, proof } = (await transfers.build({
+      autoSetup: true,
+      autoDiscover: { notes: 'refresh', channels: 'refresh' },
+      provingBlockId: provingBlock,
+    }).with(selected.address).inputs(note).withdraw({ amount, recipient })
+      .surplusTo(pkg.recipientAddress, false)
+      .execute({ provingBlockId: provingBlock })).callAndProof;
+    if (!same(call.contractAddress, POOL) || call.entrypoint !== 'apply_actions' ||
+        !proof.data || proof.proofFacts?.length !== 9 || !same(proof.proofFacts[4], provingBlock)) {
+      throw new Error('The prover returned an unexpected withdrawal proof.');
+    }
+    if (provingBlock + 450 <= await rpc.getBlockNumber()) throw new Error('Proof expired. Please try again.');
+    status('Submitting withdrawal to Starknet Sepolia.');
+    let tx;
+    try { tx = await account.execute(call, { tip: 0n, proof: proof.data, proofFacts: proof.proofFacts }); }
+    catch (error) { throw new Error(`Starknet rejected the transaction: ${String(error.message).slice(-400)}`); }
+    elements.txLink.href = `https://sepolia.voyager.online/tx/${tx.transaction_hash}`;
+    elements.txLink.classList.remove('hidden');
+    status('Transaction submitted. Waiting for Sepolia confirmation.');
+    const receipt = await rpc.waitForTransaction(tx.transaction_hash, {
+      retryInterval: 4000, successStates: ['ACCEPTED_ON_L2', 'ACCEPTED_ON_L1'],
+    });
+    if (!receipt.isSuccess()) throw new Error('The transaction did not succeed. Check its explorer page.');
+    const events = receipt.events.filter(event => same(event.from_address, POOL));
+    const withdrawal = events.find(event => same(event.keys[0], hash.getSelectorFromName('Withdrawal')) &&
+      same(event.keys[1], recipient) && same(event.keys[2], selected.address) && same(event.data[3], amount));
+    const used = events.find(event => same(event.keys[0], hash.getSelectorFromName('NoteUsed')) && same(event.keys[1], nullifier));
+    const created = events.find(event => same(event.keys[0], hash.getSelectorFromName('EncNoteCreated')));
+    const destinationAfter = await balanceOf(rpc, selected.address, recipient);
+    if (!withdrawal || !used || destinationAfter < destinationBefore + amount ||
+        (remainder > 0n && !created)) {
+      throw new Error('The transaction settled, but its final balance or events need review. Use the transaction link and reload your note file.');
+    }
+    if (remainder === 0n) {
+      state.note = null; renderNote();
+      status(`${format(amount)} ${selected.symbol} reached the receiving wallet. The private note was fully spent.`, 'success');
+      return;
+    }
+    status('Withdrawal confirmed. Finding the new private change note.');
+    let change;
+    for (let i = 0; i < 12 && !change; i++) {
+      const notes = await discover(pkg, rpc, transfers);
+      change = notes.find(item => same(item.id, created.keys[1]));
+      if (!change) await new Promise(resolve => setTimeout(resolve, 5000));
+    }
+    if (!change || !same(change.amount, remainder) || change.open !== false) {
+      throw new Error('Withdrawal succeeded, but the new note was not indexed yet. Reload the original file and select “Find available balance” to recover it.');
+    }
+    const nextPackage = packageFor(change, pkg, tx.transaction_hash);
+    state.package = nextPackage;
+    state.note = change;
+    renderNote();
+    offerDownload(nextPackage, `${format(amount)} ${selected.symbol} reached the wallet. ${format(remainder)} ${selected.symbol} remains private. Download the new note file now.`);
+  } catch (error) { status(error.message || 'Withdrawal failed.', 'error'); }
+  finally { busy(false); }
+});
+
+elements.download.addEventListener('click', () => {
+  if (!state.exportNote) return;
+  const id = hex(state.exportNote.noteId).slice(2, 12);
+  const blob = new Blob([`${JSON.stringify(state.exportNote, null, 2)}\n`], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `tornado-sepolia-note-${id}.json`;
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+});
