@@ -58,7 +58,7 @@ export function rejectUnpaidDepositActions(actions) {
   const inbound = new Set(['TransferFrom', 'EmitDeposit', 'EmitOpenNoteCreated',
     'Invoke', 'InvokeWithComputation']);
   for (const action of actions) {
-    if (Object.keys(action?.variant ?? {}).some(name => inbound.has(name))) {
+    if (Object.entries(action?.variant ?? {}).some(([name, value]) => value !== undefined && inbound.has(name))) {
       throw new Error('Deposits must use the private token fee route');
     }
   }

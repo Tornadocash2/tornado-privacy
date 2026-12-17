@@ -16,6 +16,6 @@ The [proof-backed Ekubo test transaction](https://sepolia.voyager.online/tx/0x21
 
 The proof-backed Sepolia test in `test-swap-e2e-result.json` deposited 0.01 STRK with a 0.0001 STRK deposit fee, then swapped 0.005 private STRK into 0.00495 private TestBTC after a 0.00005 TestBTC output fee. It verified both the TestBTC output note and 0.0049 STRK change note. The test account's note files are held outside the repository.
 
-The fee-enforcing class is active on the Sepolia pool. The relay starts only when the on-chain class, trusted relayer, collector, and caller-paid STRK fee match its pinned configuration.
+The fee-enforcing class is active on the Sepolia pool. The relay starts only when the on-chain class, trusted relayer, collector, and caller-paid STRK fee match its pinned configuration. The generic withdrawal route also accepts proof-backed viewing-key registration and private transfers for portable notes; it checks decoded Cairo action values, since inactive enum variants are present as `undefined` properties.
 
 Build with `./node_modules/.bin/esbuild tornado-relay/relay.mjs --bundle --platform=node --format=esm --target=node24 --outfile=tornado-relay/dist/relay.mjs` from the repository root. The VPS systemd service loads the existing Alchemy key from `/etc/caddy/tornado-rpc.env` and reads a mode-600 relayer account and bearer token from `/home/ubuntu/tornado-relay/`. Never commit those files.

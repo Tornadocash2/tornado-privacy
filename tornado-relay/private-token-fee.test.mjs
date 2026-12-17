@@ -43,10 +43,14 @@ test('rejects missing, diverted, or duplicated fees and unrelated actions', () =
 });
 
 test('generic relay accepts withdrawals but rejects every inbound action', () => {
+  // Cairo enum decoding lists every variant; inactive variants are undefined.
   rejectUnpaidDepositActions([
-    { variant: { WriteOnce: {} } },
+    { variant: { TransferFrom: undefined, EmitDeposit: undefined,
+      EmitOpenNoteCreated: undefined, Invoke: undefined, InvokeWithComputation: undefined,
+      WriteOnce: {} } },
     { variant: { TransferTo: {} } },
     { variant: { EmitWithdrawal: {} } },
+    { variant: { EmitViewingKeySet: {} } },
     { variant: { EmitEncNoteCreated: {} } },
   ]);
   for (const name of ['TransferFrom', 'EmitDeposit', 'EmitOpenNoteCreated', 'Invoke', 'InvokeWithComputation']) {

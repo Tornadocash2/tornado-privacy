@@ -386,7 +386,7 @@ el.confirm.addEventListener('click', async () => {
     };
     el.download.classList.remove('hidden');
     await refreshBalance();
-    status(`${format(net)} ${selected.symbol} is private. Download the note file before leaving this page.`, 'success');
+    status(`${format(net)} ${selected.symbol} is private. Download the note file. To withdraw later without this wallet, open Withdraw and make the note portable first.`, 'success');
   } catch (error) { status(error.message || 'Deposit failed.', 'error'); }
   finally { busy(false); }
 });

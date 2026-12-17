@@ -1,7 +1,8 @@
-import { Account, Contract, RpcProvider, constants, hash } from 'starknet';
+import { Account, Contract, RpcProvider, constants, ec, hash } from 'starknet';
 import { createPrivateTransfers, Open, ProvingServiceProofProvider } from '../../sdk/dist/index.js';
 import { ContractDiscoveryProvider } from '../../sdk/dist/internal/contract-discovery.js';
 import { compute_nullifier } from '../../sdk/dist/utils/hashes.js';
+import { derivePublicKey, generateRandom } from '../../sdk/dist/utils/crypto.js';
 import poolArtifact from '../../target/release/privacy_Privacy.contract_class.json';
 import { TOKENS } from '../../tornado-relay/private-token-fee.mjs';
 import { TEST_SWAP, TEST_SWAP_CLASS } from '../../tornado-relay/private-test-swap.mjs';
@@ -12,6 +13,7 @@ import './style.css';
 
 const POOL = '0x01ddf86198ccd47eb5f0e7968f3921c79f5651908f5a8092be627d8681353095';
 const POOL_CLASS = '0x4b9ec2a4e47af4b9e9cd6f5ba8bcef86aeb4c648b52af08607bf8379ccfac43';
+const OZ_ACCOUNT_CLASS = '0x5b4b537eaa2399e3aa99c4e2e0208ebd6c71bc1467938cd52c798c601e43564';
 const TEST_BTC = '0x046c8595568ad2919e1c1df2acefa5dfa283042906997943cccd4b22f0499470';
 const STRK = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
 const UNIT = 10n ** 18n;
@@ -61,9 +63,10 @@ const elements = {
   remainingLabel: $('remaining-label'), swapOutputRow: $('swap-output-row'), swapOutputLabel: $('swap-output-label'),
   swapOutputPreview: $('swap-output-preview'),
   walletChoice: $('withdraw-wallet-choice'), connectWallet: $('withdraw-connect-wallet'),
+  portableTools: $('portable-note-tools'), makePortable: $('make-note-portable'),
 };
 
-const state = { package: null, notes: [], note: null, exportNote: null, exportChangeNote: null, busy: false, quote: null };
+const state = { package: null, notes: [], note: null, exportNote: null, exportChangeNote: null, busy: false, quote: null, portableTarget: null };
 const same = (a, b) => a != null && b != null && BigInt(a) === BigInt(b);
 const hex = value => `0x${BigInt(value).toString(16)}`;
 const short = value => `${hex(value).slice(0, 10)}…${hex(value).slice(-8)}`;
@@ -107,6 +110,7 @@ function busy(value) {
   elements.confirm.disabled = value;
   elements.outputToken.disabled = value || !state.note;
   elements.swapConfirm.disabled = value;
+  elements.makePortable.disabled = value;
 }
 const marketSwapping = () => elements.outputToken.value === ETH && same(tokenFor(state.package)?.address, STRK);
 const swapping = () => elements.outputToken.value === TEST_BTC || marketSwapping();
@@ -137,7 +141,8 @@ function packageFor(note, prior, withdrawalTransaction = null, selected = tokenF
     amountBaseUnits: String(note.amount),
     ...(selected.symbol === 'TestBTC' ? { testBTCToken: selected.address, amountTestBTC: format(BigInt(note.amount)) } : {}),
     noteId: hex(note.id), recipientAddress: prior.recipientAddress,
-    ...(prior.recipientAccountPrivateKey ? { recipientAccountPrivateKey: prior.recipientAccountPrivateKey } : { signingMode: 'wallet' }),
+    ...(prior.recipientAccountPrivateKey ? { recipientAccountPrivateKey: prior.recipientAccountPrivateKey,
+      signingMode: prior.signingMode === 'note' ? 'note' : 'key' } : { signingMode: 'wallet' }),
     recipientViewingKey: prior.recipientViewingKey,
     witness: {
       channelKey: String(note.witness.channelKey),
@@ -151,6 +156,7 @@ function packageFor(note, prior, withdrawalTransaction = null, selected = tokenF
 function renderNote() {
   const note = state.note;
   elements.noteDetails.classList.toggle('hidden', !note);
+  elements.portableTools.classList.toggle('hidden', !note || state.package?.signingMode !== 'wallet');
   elements.reviewButton.disabled = state.busy || !note;
   const previousOutput = elements.outputToken.value;
   elements.outputToken.replaceChildren();
@@ -217,7 +223,7 @@ function walletReady(pkg) {
 }
 function requireWalletToSpend(pkg) {
   if (!walletReady(pkg)) {
-    throw new Error('Reconnect the wallet that created this note to approve spending. The note file alone can show its balance.');
+    throw new Error('This older note is tied to its original wallet. Reconnect that wallet to withdraw or convert the note to a portable file.');
   }
 }
 function makeClient(pkg, requireSigner = true) {
@@ -278,8 +284,11 @@ async function discover(pkg, rpc, transfers) {
 
 elements.file.addEventListener('change', async () => {
   state.package = null; state.note = null; state.notes = []; state.exportNote = null; state.exportChangeNote = null;
+  state.portableTarget = null;
+  elements.makePortable.textContent = 'Make this note portable';
   elements.download.classList.add('hidden');
   elements.downloadChange.classList.add('hidden');
+  elements.portableTools.classList.add('hidden');
   elements.notePickerWrap.classList.add('hidden');
   elements.noteDetails.classList.add('hidden');
   elements.reviewButton.disabled = true;
@@ -293,7 +302,9 @@ elements.file.addEventListener('change', async () => {
     elements.uploadTitle.textContent = file.name;
     elements.uploadSubtitle.textContent = 'Loaded in this tab only';
     elements.find.disabled = false;
-    status('Note file loaded. Select “Find available balance.” Connect the matching wallet later to spend it.');
+    status(pkg.signingMode === 'wallet'
+      ? 'Note file loaded. Find its balance, then connect the original wallet to withdraw or make it portable.'
+      : 'Portable note loaded. Find its balance, then withdraw to any Starknet address.');
   } catch (error) { status(error.message || 'Could not read the note file.', 'error'); }
 });
 
@@ -330,7 +341,170 @@ elements.find.addEventListener('click', async () => {
   finally { busy(false); }
 });
 
+async function submitPortableProof(rpc, result, provingBlock) {
+  const { call, proof } = result.callAndProof;
+  if (!same(call.contractAddress, POOL) || call.entrypoint !== 'apply_actions' ||
+      !proof.data || proof.proofFacts?.length !== 9 || !same(proof.proofFacts[4], provingBlock) ||
+      provingBlock + 450 <= await rpc.getBlockNumber()) {
+    throw new Error('The portable note proof is invalid or expired. Try again.');
+  }
+  const response = await fetch(`${location.origin}/relay/submit`, { method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ call, proof: { data: proof.data, proofFacts: proof.proofFacts } }),
+    signal: AbortSignal.timeout(120_000) });
+  const body = await response.json();
+  if (!response.ok || !body.transactionHash) throw new Error(body.error || 'The relay rejected the portable note proof.');
+  elements.txLink.href = `https://sepolia.voyager.online/tx/${body.transactionHash}`;
+  elements.txLink.classList.remove('hidden');
+  const receipt = await rpc.waitForTransaction(body.transactionHash, {
+    retryInterval: 4000, successStates: ['ACCEPTED_ON_L2', 'ACCEPTED_ON_L1'],
+  });
+  if (!receipt.isSuccess()) throw new Error(`Transaction ${body.transactionHash} failed on Sepolia.`);
+  return { transactionHash: body.transactionHash, receipt };
+}
+
+async function portableProvingBlock(rpc, target, requireRegistration) {
+  const expectedKey = derivePublicKey(BigInt(target.recipientViewingKey));
+  for (let attempt = 0; attempt < 180; attempt++) {
+    const block = await rpc.getBlockNumber() - 12;
+    try {
+      const classHash = await rpc.getClassHashAt(target.recipientAddress, block);
+      if (same(classHash, OZ_ACCOUNT_CLASS)) {
+        if (!requireRegistration || same((await rpc.callContract({ contractAddress: POOL,
+          entrypoint: 'get_public_key', calldata: [target.recipientAddress] }, block))[0], expectedKey)) {
+          return block;
+        }
+      }
+    } catch { /* The prover's historical block has not reached the new account yet. */ }
+    status(requireRegistration
+      ? 'Waiting for the new viewing key to reach the prover’s Sepolia block.'
+      : 'Waiting for the new account to reach the prover’s Sepolia block.');
+    await new Promise(resolve => setTimeout(resolve, 10_000));
+  }
+  throw new Error('Sepolia did not finalize the portable account in time. Keep the recovery file and retry.');
+}
+
+async function noteProvingBlock(rpc, pkg) {
+  const creation = pkg.withdrawalTransaction ?? pkg.swapTransaction ?? pkg.depositTransaction;
+  if (!creation) return (await rpc.getBlockNumber()) - 12;
+  const receipt = await rpc.getTransactionReceipt(creation);
+  const createdAt = Number(receipt.block_number);
+  if (!Number.isSafeInteger(createdAt)) throw new Error('The note creation transaction is not final yet. Try again shortly.');
+  for (let attempt = 0; attempt < 180; attempt++) {
+    const block = (await rpc.getBlockNumber()) - 12;
+    if (block >= createdAt) return block;
+    status('Waiting for this new note to reach the prover’s Sepolia block.');
+    await new Promise(resolve => setTimeout(resolve, 10_000));
+  }
+  throw new Error('Sepolia did not finalize this note in time. Try again later.');
+}
+
+elements.makePortable.addEventListener('click', async () => {
+  if (state.busy || !state.note || !state.package || state.package.signingMode !== 'wallet') return;
+  try {
+    requireWalletToSpend(state.package);
+    const source = state.package;
+    const note = state.note;
+    const selected = tokenFor(source);
+    if (!state.portableTarget || !same(state.portableTarget.sourceNoteId, note.id)) {
+      // The private key stays in this browser and in the downloaded recovery file.
+      const privateKey = hex(generateRandom());
+      const viewingKey = hex(generateRandom());
+      const publicKey = ec.starkCurve.getStarkKey(privateKey);
+      const address = hash.calculateContractAddressFromHash(publicKey, OZ_ACCOUNT_CLASS, [publicKey], 0);
+      const target = { network: 'Starknet Sepolia', poolAddress: POOL,
+        tokenAddress: selected.address, tokenSymbol: selected.symbol,
+        recipientAddress: address, recipientAccountPrivateKey: privateKey,
+        recipientViewingKey: viewingKey, signingMode: 'note', recovery: true,
+        sourceNoteId: hex(note.id), publicKey };
+      state.portableTarget = target;
+      downloadJson(target, `tornado-portable-recovery-${hex(note.id).slice(2, 12)}.json`);
+      elements.makePortable.textContent = 'I saved the recovery file · convert note';
+      status('Portable recovery file downloaded. Keep it private and backed up. After saving it, click the conversion button again.');
+      return;
+    }
+    const target = state.portableTarget;
+    const wallet = currentWallet();
+    if (!wallet || !same(wallet.address, source.recipientAddress)) throw new Error('Reconnect the wallet that created this note.');
+    busy(true);
+    const rpc = new RpcProvider({ nodeUrl: RPC_URL });
+    if (await rpc.getChainId() !== CHAIN_ID || !same(await rpc.getClassHashAt(POOL, 'latest'), POOL_CLASS) ||
+        !same(target.sourceNoteId, note.id)) throw new Error('The pool, network, or selected note changed.');
+    if (!same((await poolCall(rpc, 'nullifier_exists', [String(compute_nullifier(
+      BigInt(note.witness.channelKey), BigInt(selected.address), note.witness.nonce,
+      BigInt(source.recipientViewingKey)))]))[0], 0n)) {
+      throw new Error('The original note has already been spent. Find available balance again.');
+    }
+    let deployedClass = null;
+    try { deployedClass = await rpc.getClassHashAt(target.recipientAddress, 'latest'); }
+    catch { /* Counterfactual address has no contract yet. */ }
+    if (deployedClass && !same(deployedClass, OZ_ACCOUNT_CLASS)) throw new Error('Unexpected contract at portable account address.');
+    if (!deployedClass) {
+      status('Creating the private note account. Approve this one-time Sepolia transaction in your wallet.');
+      const result = await wallet.account.deployContract({ classHash: OZ_ACCOUNT_CLASS,
+        salt: target.publicKey, unique: false, constructorCalldata: [target.publicKey] });
+      if (!same(result.contract_address, target.recipientAddress)) throw new Error('The deployed account address differs from the recovery file.');
+    }
+    if (!same(await rpc.getClassHashAt(target.recipientAddress, 'latest'), OZ_ACCOUNT_CLASS)) {
+      throw new Error('The portable account was not deployed as expected.');
+    }
+    const registered = (await poolCall(rpc, 'get_public_key', [target.recipientAddress]))[0];
+    if (same(registered, 0n)) {
+      status('Registering the portable account with the private pool. The VPS is generating its proof.');
+      const { transfers } = makeClient(target);
+      const block = await portableProvingBlock(rpc, target, false);
+      const proof = await transfers.build({ autoRegister: true,
+        autoDiscover: { notes: 'refresh', channels: 'refresh' }, provingBlockId: block })
+        .register().execute({ provingBlockId: block });
+      await submitPortableProof(rpc, proof, block);
+    } else if (!same(registered, derivePublicKey(BigInt(target.recipientViewingKey)))) {
+      throw new Error('The portable account has a different viewing key. Keep the recovery file and stop.');
+    }
+    if (!same((await poolCall(rpc, 'get_public_key', [target.recipientAddress]))[0],
+      derivePublicKey(BigInt(target.recipientViewingKey)))) {
+      throw new Error('The portable viewing key was not registered.');
+    }
+    if (!currentWallet() || currentWallet().account !== wallet.account) throw new Error('The original wallet disconnected. Reconnect it and retry.');
+    status('Moving the private balance to the portable note. Approve the private proof in your wallet.');
+    const { transfers: sourceTransfers } = makeClient(source);
+    const block = await portableProvingBlock(rpc, target, true);
+    const proof = await sourceTransfers.build({ autoSetup: true,
+      autoDiscover: { notes: 'refresh', channels: 'refresh' }, provingBlockId: block })
+      .with(selected.address).inputs(note)
+      .transfer({ recipient: target.recipientAddress, amount: BigInt(note.amount) })
+      .execute({ provingBlockId: block });
+    const { transactionHash, receipt } = await submitPortableProof(rpc, proof, block);
+    elements.txLink.href = `https://sepolia.voyager.online/tx/${transactionHash}`;
+    elements.txLink.classList.remove('hidden');
+    const events = receipt.events.filter(event => same(event.from_address, POOL));
+    const created = events.find(event => same(event.keys[0], hash.getSelectorFromName('EncNoteCreated')));
+    if (!created) throw new Error('Transfer settled, but its note event needs review. Use the portable recovery file to find the note.');
+    status('Private transfer confirmed. Finding the portable note.');
+    const { transfers: targetTransfers } = makeClient(target);
+    let newNote;
+    for (let i = 0; i < 12 && !newNote; i++) {
+      const notes = await discover(target, rpc, targetTransfers);
+      newNote = notes.find(item => same(item.id, created.keys[1]));
+      if (!newNote) await new Promise(resolve => setTimeout(resolve, 5000));
+    }
+    if (!newNote || !same(newNote.amount, note.amount)) {
+      throw new Error('Transfer succeeded, but note indexing is delayed. Load the portable recovery file and find its balance.');
+    }
+    const portableNote = packageFor(newNote, target, transactionHash);
+    portableNote.signingMode = 'note';
+    state.package = portableNote;
+    state.notes = [newNote]; state.note = newNote; state.portableTarget = null;
+    elements.notePicker.replaceChildren(new Option(`${format(BigInt(newNote.amount))} ${selected.symbol} · ${short(newNote.id)}`, hex(newNote.id)));
+    elements.notePickerWrap.classList.add('hidden');
+    renderNote();
+    offerDownload(portableNote, `Portable ${selected.symbol} note is ready. Download the new note file. It can authorize withdrawals from any device without Braavos.`);
+  } catch (error) { status(error.message || 'Could not make the note portable.', 'error'); }
+  finally { busy(false); }
+});
+
 elements.notePicker.addEventListener('change', () => {
+  state.portableTarget = null;
+  elements.makePortable.textContent = 'Make this note portable';
   state.note = state.notes.find(note => same(note.id, elements.notePicker.value)) ?? null;
   renderNote();
   if (state.note && !same(state.note.id, state.package.noteId)) {
@@ -431,7 +605,7 @@ elements.swapConfirm.addEventListener('click', async () => {
     if (!same((await poolCall(rpc, 'get_fee_amount'))[0], 0n)) throw new Error('The pool fee changed.');
     if ((await balanceOf(rpc, STRK, POOL)) < amount) throw new Error('Pool STRK balance is too low.');
     if ((await balanceOf(rpc, TEST_BTC, TEST_SWAP)) < amount) throw new Error('Test swap has insufficient TestBTC liquidity.');
-    const provingBlock = (await rpc.getBlockNumber()) - 12;
+    const provingBlock = await noteProvingBlock(rpc, pkg);
     status(`Generating the STARK proof on the eight core VPS at block ${provingBlock}. This can take a few minutes.`);
     const { call, proof } = (await transfers.build({
       autoSetup: true, autoDiscover: { notes: 'refresh', channels: 'refresh' }, provingBlockId: provingBlock,
@@ -542,7 +716,7 @@ async function submitEkuboSwap() {
     }
     if (!same((await poolCall(rpc, 'get_fee_amount'))[0], 0n)) throw new Error('The pool fee changed.');
     if ((await balanceOf(rpc, STRK, POOL)) < amount) throw new Error('Pool STRK balance is too low.');
-    const provingBlock = (await rpc.getBlockNumber()) - 12;
+    const provingBlock = await noteProvingBlock(rpc, pkg);
     let outputNoteId;
     status(`Generating the STARK proof on the eight core VPS at block ${provingBlock}. This can take a few minutes.`);
     const { call, proof } = (await transfers.build({
@@ -642,7 +816,7 @@ elements.confirm.addEventListener('click', async () => {
   elements.dialog.close();
   busy(true);
   try {
-    const { rpc, account, transfers } = makeClient(pkg);
+    const { rpc, transfers } = makeClient(pkg);
     status('Checking the note, pool fee, and testnet balances.');
     if (await rpc.getChainId() !== CHAIN_ID || !same(await rpc.getClassHashAt(POOL, 'latest'), POOL_CLASS)) {
       throw new Error('Unexpected Starknet chain or pool contract.');
@@ -650,14 +824,11 @@ elements.confirm.addEventListener('click', async () => {
     const nullifier = compute_nullifier(BigInt(note.witness.channelKey), BigInt(selected.address), note.witness.nonce, BigInt(pkg.recipientViewingKey));
     const spent = (await poolCall(rpc, 'nullifier_exists', [String(nullifier)]))[0];
     const fee = (await poolCall(rpc, 'get_fee_amount'))[0];
-    const gas = pkg.signingMode === 'wallet' ? null : await balanceOf(rpc, STRK, pkg.recipientAddress);
     if (!same(spent, 0n)) throw new Error('This private note has already been spent. Find available balance again.');
     if (!same(fee, 0n)) throw new Error('The pool fee changed. Withdrawal stopped before proof generation.');
-    if (gas !== null && gas < 4n * UNIT) throw new Error(`The note holder needs more test STRK for gas. Current balance: ${format(gas)} STRK.`);
     if ((await balanceOf(rpc, selected.address, POOL)) < BigInt(note.amount)) throw new Error(`Pool ${selected.symbol} balance is too low.`);
     const destinationBefore = await balanceOf(rpc, selected.address, recipient);
-    const head = await rpc.getBlockNumber();
-    const provingBlock = head - 12;
+    const provingBlock = await noteProvingBlock(rpc, pkg);
     status(`Generating the STARK proof on the eight core VPS at block ${provingBlock}. This can take a few minutes.`);
     const { call, proof } = (await transfers.build({
       autoSetup: true,
@@ -672,22 +843,16 @@ elements.confirm.addEventListener('click', async () => {
     }
     if (provingBlock + 450 <= await rpc.getBlockNumber()) throw new Error('Proof expired. Please try again.');
     status('Submitting withdrawal to Starknet Sepolia.');
-    let tx;
-    try {
-      if (pkg.signingMode === 'wallet') {
-        if (!currentWallet() || !same(currentWallet().address, pkg.recipientAddress)) throw new Error('Wallet changed during proof generation.');
-        const response = await fetch(`${location.origin}/relay/submit`, { method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ call, proof: { data: proof.data, proofFacts: proof.proofFacts } }),
-          signal: AbortSignal.timeout(120_000) });
-        const result = await response.json();
-        if (!response.ok || !result.transactionHash) throw new Error(result.error || 'Relayer rejected the withdrawal.');
-        tx = { transaction_hash: result.transactionHash };
-      } else {
-        tx = await account.execute(call, { tip: 0n, proof: proof.data, proofFacts: proof.proofFacts });
-      }
+    if (pkg.signingMode === 'wallet' && (!currentWallet() || !same(currentWallet().address, pkg.recipientAddress))) {
+      throw new Error('Wallet changed during proof generation.');
     }
-    catch (error) { throw new Error(`Starknet rejected the transaction: ${String(error.message).slice(-400)}`); }
+    const response = await fetch(`${location.origin}/relay/submit`, { method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ call, proof: { data: proof.data, proofFacts: proof.proofFacts } }),
+      signal: AbortSignal.timeout(120_000) });
+    const result = await response.json();
+    if (!response.ok || !result.transactionHash) throw new Error(`Relayer rejected the withdrawal: ${String(result.error).slice(-400)}`);
+    const tx = { transaction_hash: result.transactionHash };
     elements.txLink.href = `https://sepolia.voyager.online/tx/${tx.transaction_hash}`;
     elements.txLink.classList.remove('hidden');
     status('Transaction submitted. Waiting for Sepolia confirmation.');
