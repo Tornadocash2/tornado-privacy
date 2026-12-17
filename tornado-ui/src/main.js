@@ -63,6 +63,7 @@ const elements = {
   remainingLabel: $('remaining-label'), swapOutputRow: $('swap-output-row'), swapOutputLabel: $('swap-output-label'),
   swapOutputPreview: $('swap-output-preview'),
   walletChoice: $('withdraw-wallet-choice'), connectWallet: $('withdraw-connect-wallet'),
+  walletStatus: $('withdraw-wallet-status'),
   portableTools: $('portable-note-tools'), makePortable: $('make-note-portable'),
   portableFile: $('portable-recovery-file'),
 };
@@ -158,6 +159,7 @@ function renderNote() {
   const note = state.note;
   elements.noteDetails.classList.toggle('hidden', !note);
   elements.portableTools.classList.toggle('hidden', !note || state.package?.signingMode !== 'wallet');
+  renderWalletConnection();
   elements.reviewButton.disabled = state.busy || !note;
   const previousOutput = elements.outputToken.value;
   elements.outputToken.replaceChildren();
@@ -242,9 +244,24 @@ function walletReady(pkg) {
   return pkg.signingMode !== 'wallet' ||
     (currentWallet() && same(currentWallet().address, pkg.recipientAddress));
 }
+function renderWalletConnection() {
+  if (!state.note || state.package?.signingMode !== 'wallet') return;
+  const wallet = currentWallet();
+  const expected = hex(state.package.recipientAddress);
+  const matching = wallet && same(wallet.address, state.package.recipientAddress);
+  elements.walletStatus.textContent = matching
+    ? `Wallet connected and matches this note: ${expected}. You can withdraw to a different receiving address below.`
+    : wallet
+      ? `Wrong account connected: ${hex(wallet.address)}. This note requires ${expected}. Switch accounts in Braavos, then reconnect.`
+      : `Connect the Braavos account that created this note: ${expected}. You can send the withdrawal to a different address.`;
+  elements.walletStatus.classList.toggle('error', Boolean(wallet && !matching));
+  elements.connectWallet.textContent = matching ? 'Connected' : 'Connect wallet';
+}
 function requireWalletToSpend(pkg) {
   if (!walletReady(pkg)) {
-    throw new Error('This older note is tied to its original wallet. Reconnect that wallet to withdraw or convert the note to a portable file.');
+    throw new Error(currentWallet()
+      ? `The connected wallet ${short(currentWallet().address)} does not match this note’s account ${short(pkg.recipientAddress)}. Switch Braavos accounts and reconnect.`
+      : 'This older note is tied to its original wallet. Connect that Braavos account above to withdraw.');
   }
 }
 function makeClient(pkg, requireSigner = true) {
@@ -275,17 +292,17 @@ elements.connectWallet.addEventListener('click', async () => {
     refreshWallets();
     if (!elements.walletChoice.value) throw new Error('Select an installed wallet extension.');
     const wallet = await connectWallet(elements.walletChoice.value);
-    elements.connectWallet.textContent = 'Connected';
+    renderWalletConnection();
     if (state.package?.signingMode === 'wallet' && !same(wallet.address, state.package.recipientAddress)) {
-      throw new Error('This wallet does not match the loaded note. Connect the wallet that created the note.');
+      throw new Error(`Connected ${hex(wallet.address)}, but this note requires ${hex(state.package.recipientAddress)}. Switch Braavos accounts and reconnect.`);
     }
     status(state.note ? `Connected ${short(wallet.address)}. The private note is ready to spend.`
       : `Connected ${short(wallet.address)}. Load a private note or recovery file.`);
   } catch (error) { status(error.message || 'Wallet connection failed.', 'error'); }
 });
 window.addEventListener('tornado-wallet-changed', () => {
+  renderWalletConnection();
   if (!currentWallet()) {
-    elements.connectWallet.textContent = 'Connect wallet';
     if (state.package?.signingMode === 'wallet' && state.note) {
       status('Wallet disconnected. You can still view this balance; reconnect the matching wallet to spend it.');
     }
@@ -575,7 +592,12 @@ elements.form.addEventListener('submit', async event => {
     elements.reviewRecipient.textContent = recipient;
     elements.reviewRemaining.textContent = `${format(BigInt(state.note.amount) - amount)} ${tokenFor(state.package).symbol}`;
     elements.dialog.showModal();
-  } catch (error) { status(error.message, 'error'); }
+  } catch (error) {
+    status(error.message, 'error');
+    if (state.package?.signingMode === 'wallet' && !walletReady(state.package)) {
+      elements.portableTools.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }
 });
 
 async function showSwapReview(amount) {
