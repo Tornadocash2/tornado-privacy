@@ -8,7 +8,7 @@ import { TOKENS } from '../../tornado-relay/private-token-fee.mjs';
 import { TEST_SWAP, TEST_SWAP_CLASS } from '../../tornado-relay/private-test-swap.mjs';
 import { ETH, EKUBO_EXECUTOR, EKUBO_EXECUTOR_CLASS, EKUBO_ROUTER,
   EKUBO_ROUTER_CLASS, POOL_FEE, POOL_TICK_SPACING } from '../../tornado-relay/private-ekubo-swap.mjs';
-import { availableWallets, connectWallet, currentWallet, downloadJson, proofSigner } from './wallet.js';
+import { watchWalletChoices, connectWallet, currentWallet, downloadJson, proofSigner } from './wallet.js';
 import './style.css';
 
 const POOL = '0x01ddf86198ccd47eb5f0e7968f3921c79f5651908f5a8092be627d8681353095';
@@ -248,12 +248,10 @@ function makeClient(pkg, requireSigner = true) {
   });
   return { rpc, account, transfers, wallet };
 }
-for (const item of availableWallets()) {
-  const option = document.createElement('option'); option.value = item.id; option.textContent = item.name;
-  elements.walletChoice.append(option);
-}
+const refreshWallets = watchWalletChoices(elements.walletChoice);
 elements.connectWallet.addEventListener('click', async () => {
   try {
+    refreshWallets();
     if (!elements.walletChoice.value) throw new Error('Select an installed wallet extension.');
     const wallet = await connectWallet(elements.walletChoice.value);
     elements.connectWallet.textContent = 'Connected';

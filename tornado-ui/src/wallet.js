@@ -15,14 +15,40 @@ export async function within(promise, milliseconds, message) {
 
 export function availableWallets() {
   const seen = new Set();
-  return Object.getOwnPropertyNames(window).filter(name => /^starknet(?:_|$)/i.test(name))
-    .map(name => [name, window[name]]).filter(([name, provider]) => {
-    if (!provider ||
-        typeof provider.request !== 'function' || typeof provider.on !== 'function' ||
-        seen.has(provider)) return false;
+  const names = new Set(['starknet_braavos', 'starknet_argentX', 'starknet',
+    ...Object.getOwnPropertyNames(window).filter(name => /^starknet(?:_|$)/i.test(name))]);
+  return [...names].map(name => {
+    try { return [name, window[name]]; } catch { return [name, null]; }
+  }).filter(([, provider]) => {
+    if (!provider || typeof provider.request !== 'function' || seen.has(provider)) return false;
     seen.add(provider);
     return true;
   }).map(([id, provider]) => ({ id, name: provider.name || id, provider }));
+}
+
+export function refreshWalletChoices(select) {
+  const wallets = availableWallets();
+  const previous = select.value;
+  const labels = [{ id: '', name: wallets.length ? 'Select a wallet' : 'Looking for a Starknet wallet…' },
+    ...wallets];
+  if (select.options.length === labels.length && labels.every((item, index) =>
+    select.options[index].value === item.id && select.options[index].textContent === item.name)) return wallets;
+  select.replaceChildren(...labels.map(item => new Option(item.name, item.id)));
+  if (wallets.some(wallet => wallet.id === previous)) select.value = previous;
+  else if (wallets.length === 1) select.value = wallets[0].id;
+  return wallets;
+}
+
+export function watchWalletChoices(select) {
+  const refresh = () => refreshWalletChoices(select);
+  refresh();
+  select.addEventListener('focus', refresh);
+  select.addEventListener('pointerdown', refresh);
+  window.addEventListener('focus', refresh);
+  window.addEventListener('starknet#initialized', refresh);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  setInterval(refresh, 2000);
+  return refresh;
 }
 
 export async function connectWallet(id) {
@@ -41,8 +67,10 @@ export async function connectWallet(id) {
     if (connected?.account !== account) return;
     connected = null; window.dispatchEvent(new Event('tornado-wallet-changed'));
   };
-  selected.provider.on('accountsChanged', invalidate);
-  selected.provider.on('networkChanged', invalidate);
+  if (typeof selected.provider.on === 'function') {
+    selected.provider.on('accountsChanged', invalidate);
+    selected.provider.on('networkChanged', invalidate);
+  }
   window.dispatchEvent(new Event('tornado-wallet-changed'));
   return connected;
 }

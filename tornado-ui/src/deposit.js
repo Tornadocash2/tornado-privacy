@@ -5,7 +5,7 @@ import { compute_note_id } from '../../sdk/dist/utils/hashes.js';
 import poolArtifact from '../../target/release/privacy_Privacy.contract_class.json';
 import { FEE_BPS, FEE_COLLECTOR, TOKENS, feeFor } from '../../tornado-relay/private-token-fee.mjs';
 import { derivePublicKey } from '../../sdk/dist/utils/crypto.js';
-import { availableWallets, connectWallet, currentWallet, downloadJson, proofSigner, within } from './wallet.js';
+import { watchWalletChoices, connectWallet, currentWallet, downloadJson, proofSigner, within } from './wallet.js';
 
 const POOL = '0x01ddf86198ccd47eb5f0e7968f3921c79f5651908f5a8092be627d8681353095';
 const POOL_CLASS = '0x4b9ec2a4e47af4b9e9cd6f5ba8bcef86aeb4c648b52af08607bf8379ccfac43';
@@ -148,11 +148,9 @@ for (const item of TOKENS) {
   option.textContent = item.symbol;
   el.token.append(option);
 }
-for (const item of availableWallets()) {
-  const option = document.createElement('option'); option.value = item.id; option.textContent = item.name;
-  el.walletChoice.append(option);
-}
+const refreshWallets = watchWalletChoices(el.walletChoice);
 el.connectWallet.addEventListener('click', async () => {
+  refreshWallets();
   if (el.connectWallet.disabled) return;
   el.connectWallet.disabled = true;
   el.connectWallet.textContent = 'Connecting…';
