@@ -15,7 +15,7 @@ const el = {
   depositTab: $('deposit-tab'), withdrawTab: $('withdraw-tab'), depositView: $('deposit-view'), withdrawView: $('withdraw-view'),
   file: $('deposit-account-file'), uploadTitle: $('deposit-upload-title'), accountDetails: $('deposit-account-details'),
   address: $('deposit-address'), token: $('deposit-token'), amount: $('deposit-amount'), unit: $('deposit-unit'),
-  form: $('deposit-form'), reviewButton: $('deposit-review-button'), walletBalance: $('deposit-wallet-balance'),
+  form: $('deposit-form'), reviewButton: $('deposit-review-button'), walletBalance: $('deposit-wallet-balance'), amountHelp: $('deposit-amount-help'),
   netLarge: $('deposit-net-large'), netUnit: $('deposit-net-unit'), feePreview: $('deposit-fee-preview'),
   statusPanel: $('deposit-status-panel'), statusText: $('deposit-status-text'), transactionLink: $('deposit-transaction-link'),
   download: $('deposit-download-note'), dialog: $('deposit-review-dialog'), reviewAddress: $('deposit-review-address'),
@@ -55,8 +55,13 @@ function status(message, kind = '') {
 }
 function busy(value) {
   state.busy = value;
-  el.reviewButton.disabled = value || !state.credentials || !state.policy;
+  updateReviewButton();
   el.confirm.disabled = value;
+}
+function updateReviewButton() {
+  let validAmount = false;
+  try { quote(); validAmount = true; } catch { /* Wait for a valid amount. */ }
+  el.reviewButton.disabled = state.busy || !state.credentials || !state.policy || !validAmount;
 }
 function renderPreview() {
   const selected = token();
@@ -66,10 +71,20 @@ function renderPreview() {
     const { fee, net } = quote();
     el.feePreview.textContent = `${format(fee)} ${selected.symbol}`;
     el.netLarge.textContent = format(net);
+    el.amountHelp.textContent = 'The fee comes out of this amount. The remaining balance becomes a private note.';
+    el.amountHelp.classList.remove('error');
   } catch {
     el.feePreview.textContent = '—';
     el.netLarge.textContent = '—';
+    if (el.amount.value.trim()) {
+      el.amountHelp.textContent = 'Enter a positive amount with at most 18 decimal places and enough left after the 1% fee.';
+      el.amountHelp.classList.add('error');
+    } else {
+      el.amountHelp.textContent = 'The fee comes out of this amount. The remaining balance becomes a private note.';
+      el.amountHelp.classList.remove('error');
+    }
   }
+  updateReviewButton();
 }
 function parseCredentials(data) {
   if (!data || typeof data !== 'object' || (data.network && data.network !== 'Starknet Sepolia')) {
@@ -121,14 +136,19 @@ for (const item of TOKENS) {
   el.token.append(option);
 }
 renderPreview();
-el.depositTab.addEventListener('click', () => {
-  el.depositView.classList.remove('hidden'); el.withdrawView.classList.add('hidden');
-  el.depositTab.classList.add('active'); el.withdrawTab.classList.remove('active');
-});
-el.withdrawTab.addEventListener('click', () => {
-  el.depositView.classList.add('hidden'); el.withdrawView.classList.remove('hidden');
-  el.depositTab.classList.remove('active'); el.withdrawTab.classList.add('active');
-});
+function showMode(mode) {
+  const deposit = mode !== 'withdraw';
+  el.depositView.classList.toggle('hidden', !deposit);
+  el.withdrawView.classList.toggle('hidden', deposit);
+  el.depositTab.classList.toggle('active', deposit);
+  el.withdrawTab.classList.toggle('active', !deposit);
+  el.depositTab.setAttribute('aria-pressed', String(deposit));
+  el.withdrawTab.setAttribute('aria-pressed', String(!deposit));
+}
+el.depositTab.addEventListener('click', () => { showMode('deposit'); history.replaceState(null, '', '#deposit'); });
+el.withdrawTab.addEventListener('click', () => { showMode('withdraw'); history.replaceState(null, '', '#withdraw'); });
+window.addEventListener('hashchange', () => showMode(location.hash === '#withdraw' ? 'withdraw' : 'deposit'));
+showMode(location.hash === '#withdraw' ? 'withdraw' : 'deposit');
 el.file.addEventListener('change', async () => {
   state.credentials = null;
   state.notePackage = null;

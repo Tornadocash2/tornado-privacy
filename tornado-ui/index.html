@@ -15,25 +15,25 @@
       </header>
 
       <main>
-        <nav class="mode-tabs" aria-label="Pool action"><button id="deposit-tab" class="mode-tab" type="button">Deposit</button><button id="withdraw-tab" class="mode-tab active" type="button">Withdraw</button></nav>
-        <div id="deposit-view" class="hidden">
+        <nav class="mode-tabs" aria-label="Pool action"><button id="deposit-tab" class="mode-tab active" type="button" aria-pressed="true">Deposit</button><button id="withdraw-tab" class="mode-tab" type="button" aria-pressed="false">Withdraw</button></nav>
+        <div id="deposit-view">
           <div class="intro"><img class="intro-symbol" src="/tornado-symbol.png" width="72" height="72" alt="" /><div class="eyebrow">PRIVATE POOL / DEPOSIT</div><h1>Deposit into Tornado</h1><p>Pay a 1% service fee in the token you deposit. The VPS relayer pays Starknet gas in STRK.</p></div>
           <div class="layout">
             <section class="panel main-panel" aria-labelledby="deposit-title">
               <div class="panel-heading"><span class="step-badge">01</span><div><h2 id="deposit-title">Load your test account</h2><p>Choose a Sepolia test account file or an existing Tornado note file.</p></div></div>
               <label class="upload-box" for="deposit-account-file"><span class="upload-icon">↥</span><strong id="deposit-upload-title">Choose a test account file</strong><span>JSON file · handled in this browser tab</span></label>
               <input id="deposit-account-file" type="file" accept=".json,application/json" />
-              <p class="field-note">The account file must contain its address, signing key, and viewing key. It stays in this tab; proof inputs go to the test VPS. Use testnet credentials only.</p>
+              <p class="field-note">A JSON account file needs <code>address</code>, <code>privateKey</code>, and <code>viewingKey</code>. Your Tornado note file also works. The file stays in this tab; proof inputs go to the test VPS. Use testnet credentials only.</p>
               <div id="deposit-account-details" class="note-details hidden"><div class="detail-row"><span>Depositor</span><code id="deposit-address">—</code></div></div>
               <div class="divider"></div>
               <div class="panel-heading"><span class="step-badge">02</span><div><h2>Set deposit</h2><p>The fee comes out of the amount you enter.</p></div></div>
-              <form id="deposit-form"><label for="deposit-token">Token</label><select id="deposit-token"></select><label for="deposit-amount">Total amount from your wallet</label><div class="input-wrap"><input id="deposit-amount" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00" required /><span id="deposit-unit">STRK</span></div><p class="field-note">An approval and deposit identify your public wallet on Sepolia. The remaining balance becomes a private note.</p><button id="deposit-review-button" class="button primary full" type="submit" disabled>Review deposit <span>→</span></button></form>
+              <form id="deposit-form"><label for="deposit-token">Token</label><select id="deposit-token"></select><label for="deposit-amount">Total amount from your wallet</label><div class="input-wrap"><input id="deposit-amount" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00" required /><span id="deposit-unit">STRK</span></div><p id="deposit-amount-help" class="field-note" aria-live="polite">An approval and deposit identify your public wallet on Sepolia. The remaining balance becomes a private note.</p><button id="deposit-review-button" class="button primary full" type="submit" disabled>Review deposit <span>→</span></button></form>
             </section>
             <aside class="side-stack"><section class="panel balance-panel"><div class="eyebrow">DEPOSIT PREVIEW</div><div id="deposit-net-large" class="balance-large">—</div><div id="deposit-net-unit" class="balance-unit">Private note</div><div class="hairline"></div><div class="detail-row"><span>Service fee (1%)</span><strong id="deposit-fee-preview">—</strong></div><div class="detail-row"><span>Wallet balance</span><strong id="deposit-wallet-balance">—</strong></div></section><section class="panel info-panel"><h3>How it works</h3><ol><li>Load a Sepolia test account.</li><li>Review the 1% token fee.</li><li>The VPS proves the deposit and pays gas.</li><li>Save the private note file.</li></ol></section></aside>
           </div>
           <section id="deposit-status-panel" class="panel status-panel hidden" aria-live="polite"><div class="eyebrow">DEPOSIT ACTIVITY</div><div id="deposit-status-text"></div><a id="deposit-transaction-link" class="hidden" target="_blank" rel="noopener noreferrer">View transaction ↗</a><button id="deposit-download-note" class="button secondary hidden" type="button">Download private note</button></section>
         </div>
-        <div id="withdraw-view">
+        <div id="withdraw-view" class="hidden">
         <div class="intro">
           <img class="intro-symbol" src="/tornado-symbol.png" width="72" height="72" alt="" />
           <div class="eyebrow">PRIVATE POOL / WITHDRAW</div>

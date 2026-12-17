@@ -7,7 +7,7 @@ The Tornado brand symbol and favicon use the user supplied `200x200_STORM.png` i
 ## Use
 
 1. Open the HTTPS page and sign in with its HTTP access credentials.
-2. For a deposit, choose **Deposit** and load a Sepolia test account file with `address`, `privateKey`, and `viewingKey`. An existing Tornado note file also supplies those fields. Choose STRK, ETH, or TestBTC and enter the gross amount. The page shows the 1% fee and the net private note before submission.
+2. The page opens on **Deposit**. Load a Sepolia test account file with `address`, `privateKey`, and `viewingKey`. An existing Tornado note file also supplies those fields. Choose STRK, ETH, or TestBTC and enter the gross amount. The page shows the 1% fee and the net private note before submission. Use `#withdraw` in the URL to open the withdrawal form directly.
 3. Review and confirm. The account signs an exact token approval, the VPS prover builds a proof that withdraws the 1% fee to the collector in the deposited token, and the VPS relayer pays STRK gas. After confirmation, download the private note file.
 4. For a withdrawal, choose **Withdraw**, upload a private note package, find its unspent note, enter an amount and a Starknet Sepolia receiving address, and review the withdrawal. After confirmation, download the new note file for any private change. Keep it private. The previous note is spent.
 
