@@ -6,7 +6,7 @@ import poolArtifact from '../target/release/privacy_Privacy.contract_class.json'
 import { FEE_BPS, FEE_COLLECTOR, TOKENS, inspectDepositActions, rejectUnpaidDepositActions } from './private-token-fee.mjs';
 
 const POOL = '0x01ddf86198ccd47eb5f0e7968f3921c79f5651908f5a8092be627d8681353095';
-const POOL_CLASS = '0x2c2285e002b53bb1a6f56724d9ce6e51642857f368d62234a9fe129eda81aa';
+const POOL_CLASS = '0x4b9ec2a4e47af4b9e9cd6f5ba8bcef86aeb4c648b52af08607bf8379ccfac43';
 const OZ_ACCOUNT_CLASS = '0x5b4b537eaa2399e3aa99c4e2e0208ebd6c71bc1467938cd52c798c601e43564';
 const PORT = 9903;
 const MAX_BODY = 2_000_000;

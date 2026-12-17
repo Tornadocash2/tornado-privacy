@@ -13,7 +13,7 @@ The Tornado brand symbol and favicon use the user supplied `200x200_STORM.png` i
 
 Account and note files are read in the browser tab and are not uploaded as files or saved in browser storage. The account signing key is used in the browser. The proof request sent through `/prover` includes the viewing key and other private proof inputs, so the VPS prover can read them. The page uses the VPS's authenticated Sepolia RPC through `/rpc`; its RPC credential is configured only on the VPS. The UI reaches only the fee policy and private fee submission routes through `/relay`, with the relay bearer token held by the VPS proxy. Use this UI with testnet keys and notes only.
 
-The 1% fee rounds up to the smallest token base unit and must leave a positive net note. This source expects the fee-enforcing pool class, trusted relayer, and collector. The currently deployed Sepolia pool still has the older class; do not deploy this UI build until the on-chain upgrade is verified.
+The 1% fee rounds up to the smallest token base unit and must leave a positive net note. The fee-enforcing pool class, trusted relayer, and collector are active on Sepolia. The current page is served at [139.99.46.107.sslip.io](https://139.99.46.107.sslip.io/).
 
 ## Build and serve
 

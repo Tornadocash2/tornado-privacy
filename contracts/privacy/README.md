@@ -10,12 +10,12 @@ types, and hashes are in the same `src/` directory.
 
 The deployed pool is
 [`0x01ddf86198ccd47eb5f0e7968f3921c79f5651908f5a8092be627d8681353095`](https://sepolia.voyager.online/contract/0x01ddf86198ccd47eb5f0e7968f3921c79f5651908f5a8092be627d8681353095).
-The currently deployed class hash is
-`0x03b507b234b12bc858fa4bf66ad63fd18aaea60e69f5bf4cc79f4bd22e87f7c4`.
-The fee-enforcing candidate class built from this source is
-`0x02c2285e002b53bb1a6f56724d9ce6e51642857f368d62234a9fe129eda81aa`.
-It has **not** replaced the deployed class. Until the upgrade and configuration
-transactions confirm, direct deposits into the deployed pool remain possible.
+The currently deployed fee-enforcing class hash is
+`0x04b9ec2a4e47af4b9e9cd6f5ba8bcef86aeb4c648b52af08607bf8379ccfac43`.
+It replaced class `0x03b507b234b12bc858fa4bf66ad63fd18aaea60e69f5bf4cc79f4bd22e87f7c4`
+in [this Sepolia transaction](https://sepolia.voyager.online/tx/0x27bcc7cf8513b90007d741b0f30a14f429f73127ef6e9ab311539034a9a5b6e).
+The [configuration transaction](https://sepolia.voyager.online/tx/0x4fd4fdb0e7db091f18be8ab6b27087552da53d939c4009f2d1e41e5576dc385)
+set the trusted relayer and fee collector and removed temporary roles.
 
 ## Deposit gate
 
@@ -32,11 +32,8 @@ and collector. Anyone may copy the UI's request and use the relay, but they
 cannot bypass the on-chain fee by sending a direct pool deposit. The relayer
 operator can still refuse service, so this design depends on its availability.
 
-For an existing pool upgrade, preserve the storage layout, declare the new
-class, grant only the temporary upgrade and app governor roles needed to
-replace the class, set the trusted relayer and fee collector, then remove the
-temporary roles. Verify the new class hash, relayer, collector, zero caller-paid
-STRK fee, and a rejected direct deposit before switching the UI and relay.
+The upgrade rehearsal used a separate Sepolia pool to verify preserved storage,
+direct deposit rejection, relayer submission with a 1% fee, and direct withdrawal.
 
 ## Note validation
 
