@@ -6,7 +6,7 @@ The Tornado brand symbol and favicon use the user supplied `200x200_STORM.png` i
 
 ## Use
 
-1. Open the HTTPS page and sign in with its HTTP access credentials.
+1. Open the HTTPS page. No site username or password is required.
 2. The page opens on **Deposit**. Load a Sepolia test account file with `address`, `privateKey`, and `viewingKey`. An existing Tornado note file also supplies those fields. Choose STRK, ETH, or TestBTC and enter the gross amount. The page shows the 1% fee and the net private note before submission. Use `#withdraw` in the URL to open the withdrawal form directly.
 3. Review and confirm. The account signs an exact token approval, the VPS prover builds a proof that withdraws the 1% fee to the collector in the deposited token, and the VPS relayer pays STRK gas. After confirmation, download the private note file.
 4. For a withdrawal, choose **Withdraw**, upload a private note package, find its unspent note, enter an amount and a Starknet Sepolia receiving address, and review the withdrawal. After confirmation, download the new note file for any private change. Keep it private. The previous note is spent.
@@ -17,6 +17,6 @@ The 1% fee rounds up to the smallest token base unit and must leave a positive n
 
 ## Build and serve
 
-From this directory, run `../../toolchain/node/bin/node ../node_modules/vite/bin/vite.js build`. Copy `dist/` to `/var/www/tornado` on the testing VPS. Configure Caddy from `Caddyfile.template` with a bcrypt password hash and a root-owned `ALCHEMY_RPC_KEY` environment file loaded by the Caddy service, then reload Caddy. The public hostname is `139.99.46.107.sslip.io`; HTTPS and HTTP Basic authentication cover the UI, RPC proxy, and prover proxy.
+From this directory, run `../../toolchain/node/bin/node ../node_modules/vite/bin/vite.js build`. Copy `dist/` to `/var/www/tornado` on the testing VPS. Configure Caddy from `Caddyfile.template` with a root-owned `ALCHEMY_RPC_KEY` environment file loaded by the Caddy service, then reload Caddy. The public hostname is `139.99.46.107.sslip.io`; HTTPS covers the public UI, RPC proxy, prover proxy, and relay routes. Public RPC and proving requests consume provider and VPS capacity.
 
 This page is for Sepolia testing only. Do not import mainnet keys or notes.
