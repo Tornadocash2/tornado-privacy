@@ -4,6 +4,7 @@ import { ContractDiscoveryProvider } from '../../sdk/dist/internal/contract-disc
 import { compute_nullifier } from '../../sdk/dist/utils/hashes.js';
 import poolArtifact from '../../target/release/privacy_Privacy.contract_class.json';
 import { TOKENS } from '../../tornado-relay/private-token-fee.mjs';
+import { availableWallets, connectWallet, currentWallet, downloadJson, proofSigner } from './wallet.js';
 import './style.css';
 
 const POOL = '0x01ddf86198ccd47eb5f0e7968f3921c79f5651908f5a8092be627d8681353095';
@@ -45,6 +46,7 @@ const elements = {
   confirm: $('confirm-button'),
   tokenLabel: $('withdraw-token-label'), amountUnit: $('withdraw-amount-unit'),
   balanceUnit: $('withdraw-balance-unit'),
+  walletChoice: $('withdraw-wallet-choice'), connectWallet: $('withdraw-connect-wallet'),
 };
 
 const state = { package: null, notes: [], note: null, exportNote: null, busy: false };
@@ -97,7 +99,7 @@ function packageFor(note, prior, withdrawalTransaction = null) {
     amountBaseUnits: String(note.amount),
     ...(selected.symbol === 'TestBTC' ? { testBTCToken: selected.address, amountTestBTC: format(BigInt(note.amount)) } : {}),
     noteId: hex(note.id), recipientAddress: prior.recipientAddress,
-    recipientAccountPrivateKey: prior.recipientAccountPrivateKey,
+    ...(prior.recipientAccountPrivateKey ? { recipientAccountPrivateKey: prior.recipientAccountPrivateKey } : { signingMode: 'wallet' }),
     recipientViewingKey: prior.recipientViewingKey,
     witness: {
       channelKey: String(note.witness.channelKey),
@@ -141,22 +143,26 @@ function validatePackage(pkg) {
   if (!pkg || pkg.network !== 'Starknet Sepolia' || !same(pkg.poolAddress, POOL) ||
       !(pkg.tokenAddress || pkg.testBTCToken) ||
       !tokenFor(pkg) || !pkg.recipientAddress ||
-      !pkg.recipientAccountPrivateKey || !pkg.recipientViewingKey) {
+      (!pkg.recipientAccountPrivateKey && pkg.signingMode !== 'wallet') || !pkg.recipientViewingKey) {
     throw new Error('This is not a supported Tornado Sepolia private note file.');
   }
   validAddress(pkg.recipientAddress);
-  BigInt(pkg.recipientAccountPrivateKey);
+  if (pkg.recipientAccountPrivateKey) BigInt(pkg.recipientAccountPrivateKey);
   BigInt(pkg.recipientViewingKey);
 }
 function makeClient(pkg) {
   const rpc = new RpcProvider({ nodeUrl: RPC_URL });
-  const account = new Account({
+  const wallet = pkg.signingMode === 'wallet' ? currentWallet() : null;
+  if (pkg.signingMode === 'wallet' && (!wallet || !same(wallet.address, pkg.recipientAddress))) {
+    throw new Error('Connect the wallet matching this private note.');
+  }
+  const account = wallet?.account ?? new Account({
     provider: rpc, address: pkg.recipientAddress,
     signer: pkg.recipientAccountPrivateKey, cairoVersion: '1',
   });
   const pool = new Contract({ abi: poolArtifact.abi, address: POOL, providerOrAccount: rpc });
   const transfers = createPrivateTransfers({
-    account,
+    account: wallet ? { address: wallet.address, signer: proofSigner(wallet) } : account,
     viewingKeyProvider: { getViewingKey: async () => BigInt(pkg.recipientViewingKey) },
     provingProvider: new ProvingServiceProofProvider(PROVER_URL, CHAIN_ID, {
       requestTimeoutMs: 1_800_000, retry: { maxRetries: 0 },
@@ -164,8 +170,26 @@ function makeClient(pkg) {
     discoveryProvider: new ContractDiscoveryProvider(pool),
     poolContractAddress: POOL,
   });
-  return { rpc, account, transfers };
+  return { rpc, account, transfers, wallet };
 }
+for (const item of availableWallets()) {
+  const option = document.createElement('option'); option.value = item.id; option.textContent = item.name;
+  elements.walletChoice.append(option);
+}
+elements.connectWallet.addEventListener('click', async () => {
+  try {
+    if (!elements.walletChoice.value) throw new Error('Select an installed wallet extension.');
+    const wallet = await connectWallet(elements.walletChoice.value);
+    elements.connectWallet.textContent = 'Connected';
+    status(`Connected ${short(wallet.address)}. Load a private note or recovery file.`);
+  } catch (error) { status(error.message || 'Wallet connection failed.', 'error'); }
+});
+window.addEventListener('tornado-wallet-changed', () => {
+  if (!currentWallet()) {
+    elements.connectWallet.textContent = 'Connect wallet';
+    if (state.package?.signingMode === 'wallet') { state.note = null; renderNote(); }
+  }
+});
 async function discover(pkg, rpc, transfers) {
   const chain = await rpc.getChainId();
   if (chain !== CHAIN_ID || !same(await rpc.getClassHashAt(POOL, 'latest'), POOL_CLASS)) {
@@ -266,17 +290,17 @@ elements.confirm.addEventListener('click', async () => {
   busy(true);
   try {
     const { rpc, account, transfers } = makeClient(pkg);
-    status('Checking the note, pool fee, and test STRK gas balance.');
+    status('Checking the note, pool fee, and testnet balances.');
     if (await rpc.getChainId() !== CHAIN_ID || !same(await rpc.getClassHashAt(POOL, 'latest'), POOL_CLASS)) {
       throw new Error('Unexpected Starknet chain or pool contract.');
     }
     const nullifier = compute_nullifier(BigInt(note.witness.channelKey), BigInt(selected.address), note.witness.nonce, BigInt(pkg.recipientViewingKey));
     const spent = (await poolCall(rpc, 'nullifier_exists', [String(nullifier)]))[0];
     const fee = (await poolCall(rpc, 'get_fee_amount'))[0];
-    const gas = await balanceOf(rpc, STRK, pkg.recipientAddress);
+    const gas = pkg.signingMode === 'wallet' ? null : await balanceOf(rpc, STRK, pkg.recipientAddress);
     if (!same(spent, 0n)) throw new Error('This private note has already been spent. Find available balance again.');
     if (!same(fee, 0n)) throw new Error('The pool fee changed. Withdrawal stopped before proof generation.');
-    if (gas < 4n * UNIT) throw new Error(`The note holder needs more test STRK for gas. Current balance: ${format(gas)} STRK.`);
+    if (gas !== null && gas < 4n * UNIT) throw new Error(`The note holder needs more test STRK for gas. Current balance: ${format(gas)} STRK.`);
     if ((await balanceOf(rpc, selected.address, POOL)) < BigInt(note.amount)) throw new Error(`Pool ${selected.symbol} balance is too low.`);
     const destinationBefore = await balanceOf(rpc, selected.address, recipient);
     const head = await rpc.getBlockNumber();
@@ -296,7 +320,20 @@ elements.confirm.addEventListener('click', async () => {
     if (provingBlock + 450 <= await rpc.getBlockNumber()) throw new Error('Proof expired. Please try again.');
     status('Submitting withdrawal to Starknet Sepolia.');
     let tx;
-    try { tx = await account.execute(call, { tip: 0n, proof: proof.data, proofFacts: proof.proofFacts }); }
+    try {
+      if (pkg.signingMode === 'wallet') {
+        if (!currentWallet() || !same(currentWallet().address, pkg.recipientAddress)) throw new Error('Wallet changed during proof generation.');
+        const response = await fetch(`${location.origin}/relay/submit`, { method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ call, proof: { data: proof.data, proofFacts: proof.proofFacts } }),
+          signal: AbortSignal.timeout(120_000) });
+        const result = await response.json();
+        if (!response.ok || !result.transactionHash) throw new Error(result.error || 'Relayer rejected the withdrawal.');
+        tx = { transaction_hash: result.transactionHash };
+      } else {
+        tx = await account.execute(call, { tip: 0n, proof: proof.data, proofFacts: proof.proofFacts });
+      }
+    }
     catch (error) { throw new Error(`Starknet rejected the transaction: ${String(error.message).slice(-400)}`); }
     elements.txLink.href = `https://sepolia.voyager.online/tx/${tx.transaction_hash}`;
     elements.txLink.classList.remove('hidden');
@@ -342,13 +379,5 @@ elements.confirm.addEventListener('click', async () => {
 elements.download.addEventListener('click', () => {
   if (!state.exportNote) return;
   const id = hex(state.exportNote.noteId).slice(2, 12);
-  const blob = new Blob([`${JSON.stringify(state.exportNote, null, 2)}\n`], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = `tornado-sepolia-note-${id}.json`;
-  document.body.append(anchor);
-  anchor.click();
-  anchor.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  downloadJson(state.exportNote, `tornado-sepolia-note-${id}.json`);
 });

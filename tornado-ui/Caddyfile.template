@@ -39,6 +39,13 @@
         }
     }
 
+    handle /relay/submit {
+        rewrite * /submit
+        reverse_proxy 127.0.0.1:9903 {
+            header_up Authorization "Bearer {$TORNADO_RELAY_TOKEN}"
+        }
+    }
+
     handle {
         root * /var/www/tornado
         try_files {path} /index.html

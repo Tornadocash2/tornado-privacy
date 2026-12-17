@@ -1,0 +1,85 @@
+import { WalletAccount, constants, hash, typedData } from 'starknet';
+
+const CHAIN_ID = constants.StarknetChainId.SN_SEPOLIA;
+const RPC_URL = `${location.origin}/rpc`;
+let connected = null;
+
+export function availableWallets() {
+  const seen = new Set();
+  return Object.getOwnPropertyNames(window).filter(name => /^starknet(?:_|$)/i.test(name))
+    .map(name => [name, window[name]]).filter(([name, provider]) => {
+    if (!provider ||
+        typeof provider.request !== 'function' || typeof provider.on !== 'function' ||
+        seen.has(provider)) return false;
+    seen.add(provider);
+    return true;
+  }).map(([id, provider]) => ({ id, name: provider.name || id, provider }));
+}
+
+export async function connectWallet(id) {
+  const selected = availableWallets().find(item => item.id === id);
+  if (!selected) throw new Error('Wallet extension not found. Unlock it and try again.');
+  const account = await WalletAccount.connect({ nodeUrl: RPC_URL }, selected.provider);
+  const walletChain = await selected.provider.request({ type: 'wallet_requestChainId' });
+  if (walletChain !== CHAIN_ID || await account.getChainId() !== CHAIN_ID) {
+    throw new Error('Select Starknet Sepolia in your wallet, then reconnect.');
+  }
+  if (await account.getSnip9Version() !== '2') {
+    throw new Error('This wallet account needs SNIP-9 v2 for relayed token approval.');
+  }
+  connected = { id, account, address: account.address };
+  const invalidate = () => {
+    if (connected?.account !== account) return;
+    connected = null; window.dispatchEvent(new Event('tornado-wallet-changed'));
+  };
+  selected.provider.on('accountsChanged', invalidate);
+  selected.provider.on('networkChanged', invalidate);
+  window.dispatchEvent(new Event('tornado-wallet-changed'));
+  return connected;
+}
+
+export function currentWallet() { return connected; }
+
+// The pool verifies a SNIP-12 CallSet over the synthetic compile_actions call.
+// A browser wallet signs this typed message; it never signs a synthetic transaction.
+export function callSetMessage(calls, chainId = 'SN_SEPOLIA') {
+  return {
+        domain: { name: 'CallSet', version: '1', chainId, revision: '1' },
+        types: {
+          StarknetDomain: [
+            { name: 'name', type: 'shortstring' }, { name: 'version', type: 'shortstring' },
+            { name: 'chainId', type: 'shortstring' }, { name: 'revision', type: 'shortstring' },
+          ],
+          CallSet: [{ name: 'Calls', type: 'Call*' }, { name: 'AdditionalData', type: 'felt*' }],
+          Call: [{ name: 'To', type: 'ContractAddress' }, { name: 'Selector', type: 'selector' },
+            { name: 'Calldata', type: 'felt*' }],
+        },
+        primaryType: 'CallSet',
+        message: { Calls: calls.map(call => ({ To: call.contractAddress,
+          Selector: hash.getSelectorFromName(call.entrypoint), Calldata: call.calldata ?? [] })),
+          AdditionalData: [] },
+  };
+}
+
+export function proofSigner(wallet) {
+  return {
+    async signTransaction(calls) {
+      const message = callSetMessage(calls);
+      // Keep the encoding check here: this message must bind the address the pool checks.
+      typedData.getMessageHash(message, wallet.address);
+      if (currentWallet()?.account !== wallet.account || currentWallet()?.address !== wallet.address) {
+        throw new Error('Wallet changed. Reconnect before signing.');
+      }
+      return wallet.account.signMessage(message);
+    },
+  };
+}
+
+export function downloadJson(value, name) {
+  const blob = new Blob([`${JSON.stringify(value, null, 2)}\n`], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url; anchor.download = name;
+  document.body.append(anchor); anchor.click(); anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
