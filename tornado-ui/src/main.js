@@ -2,13 +2,12 @@ import { Account, Contract, RpcProvider, constants, ec, hash } from 'starknet';
 import { createPrivateTransfers, Open, ProvingServiceProofProvider } from '../../sdk/dist/index.js';
 import { ContractDiscoveryProvider } from '../../sdk/dist/internal/contract-discovery.js';
 import { compute_nullifier } from '../../sdk/dist/utils/hashes.js';
-import { derivePublicKey, generateRandom } from '../../sdk/dist/utils/crypto.js';
 import poolArtifact from '../../target/release/privacy_Privacy.contract_class.json';
 import { TOKENS } from '../../tornado-relay/private-token-fee.mjs';
 import { TEST_SWAP, TEST_SWAP_CLASS } from '../../tornado-relay/private-test-swap.mjs';
 import { ETH, EKUBO_EXECUTOR, EKUBO_EXECUTOR_CLASS, EKUBO_ROUTER,
   EKUBO_ROUTER_CLASS, POOL_FEE, POOL_TICK_SPACING } from '../../tornado-relay/private-ekubo-swap.mjs';
-import { watchWalletChoices, connectWallet, currentWallet, downloadJson, proofSigner } from './wallet.js';
+import { downloadJson } from './wallet.js';
 import './style.css';
 
 const POOL = '0x01ddf86198ccd47eb5f0e7968f3921c79f5651908f5a8092be627d8681353095';
@@ -62,13 +61,9 @@ const elements = {
   balanceUnit: $('withdraw-balance-unit'),
   remainingLabel: $('remaining-label'), swapOutputRow: $('swap-output-row'), swapOutputLabel: $('swap-output-label'),
   swapOutputPreview: $('swap-output-preview'),
-  walletChoice: $('withdraw-wallet-choice'), connectWallet: $('withdraw-connect-wallet'),
-  walletStatus: $('withdraw-wallet-status'),
-  portableTools: $('portable-note-tools'), makePortable: $('make-note-portable'),
-  portableFile: $('portable-recovery-file'),
 };
 
-const state = { package: null, notes: [], note: null, exportNote: null, exportChangeNote: null, busy: false, quote: null, portableTarget: null };
+const state = { package: null, notes: [], note: null, exportNote: null, exportChangeNote: null, busy: false, quote: null };
 const same = (a, b) => a != null && b != null && BigInt(a) === BigInt(b);
 const hex = value => `0x${BigInt(value).toString(16)}`;
 const short = value => `${hex(value).slice(0, 10)}…${hex(value).slice(-8)}`;
@@ -112,7 +107,6 @@ function busy(value) {
   elements.confirm.disabled = value;
   elements.outputToken.disabled = value || !state.note;
   elements.swapConfirm.disabled = value;
-  elements.makePortable.disabled = value;
 }
 const marketSwapping = () => elements.outputToken.value === ETH && same(tokenFor(state.package)?.address, STRK);
 const swapping = () => elements.outputToken.value === TEST_BTC || marketSwapping();
@@ -138,14 +132,14 @@ function renderAction() {
 }
 function packageFor(note, prior, withdrawalTransaction = null, selected = tokenFor(prior)) {
   return {
-    network: 'Starknet Sepolia', poolAddress: POOL,
+    format: 'tornado-note-v1', network: 'Starknet Sepolia', poolAddress: POOL,
     tokenAddress: selected.address, tokenSymbol: selected.symbol,
     amountBaseUnits: String(note.amount),
     ...(selected.symbol === 'TestBTC' ? { testBTCToken: selected.address, amountTestBTC: format(BigInt(note.amount)) } : {}),
     noteId: hex(note.id), recipientAddress: prior.recipientAddress,
-    ...(prior.recipientAccountPrivateKey ? { recipientAccountPrivateKey: prior.recipientAccountPrivateKey,
-      signingMode: prior.signingMode === 'note' ? 'note' : 'key' } : { signingMode: 'wallet' }),
+    recipientAccountPrivateKey: prior.recipientAccountPrivateKey,
     recipientViewingKey: prior.recipientViewingKey,
+    publicKey: prior.publicKey, accountClassHash: OZ_ACCOUNT_CLASS, signingMode: 'note',
     witness: {
       channelKey: String(note.witness.channelKey),
       nonce: Number(note.witness.nonce),
@@ -158,8 +152,6 @@ function packageFor(note, prior, withdrawalTransaction = null, selected = tokenF
 function renderNote() {
   const note = state.note;
   elements.noteDetails.classList.toggle('hidden', !note);
-  elements.portableTools.classList.toggle('hidden', !note || state.package?.signingMode !== 'wallet');
-  renderWalletConnection();
   elements.reviewButton.disabled = state.busy || !note;
   const previousOutput = elements.outputToken.value;
   elements.outputToken.replaceChildren();
@@ -212,71 +204,27 @@ function offerDownload(pkg, message) {
 function validatePackage(pkg) {
   if (!pkg || pkg.network !== 'Starknet Sepolia' || !same(pkg.poolAddress, POOL) ||
       !(pkg.tokenAddress || pkg.testBTCToken) ||
-      !tokenFor(pkg) || !pkg.recipientAddress ||
-      (!pkg.recipientAccountPrivateKey && pkg.signingMode !== 'wallet') || !pkg.recipientViewingKey) {
-    throw new Error('This is not a supported Tornado Sepolia private note file.');
+      !tokenFor(pkg) || pkg.signingMode !== 'note' || !pkg.recipientAddress ||
+      !pkg.recipientAccountPrivateKey || !pkg.recipientViewingKey || !pkg.publicKey ||
+      !same(pkg.accountClassHash, OZ_ACCOUNT_CLASS)) {
+    throw new Error('This page requires a note-only Tornado file. Older wallet-linked notes are no longer supported here.');
   }
   validAddress(pkg.recipientAddress);
-  if (pkg.recipientAccountPrivateKey) BigInt(pkg.recipientAccountPrivateKey);
-  BigInt(pkg.recipientViewingKey);
-}
-function validatePortableTarget(target, source, note) {
-  const isHex = value => typeof value === 'string' && /^0x[0-9a-fA-F]+$/.test(value);
-  if (!target || target.network !== 'Starknet Sepolia' || target.recovery !== true ||
-      target.signingMode !== 'note' || target.noteId ||
-      ![target.poolAddress, target.tokenAddress, target.sourceNoteId, target.recipientAddress,
-        target.recipientAccountPrivateKey, target.recipientViewingKey, target.publicKey].every(isHex)) {
-    throw new Error('Choose the portable recovery file downloaded for this note.');
-  }
-  try {
-    if (!same(target.poolAddress, POOL) || !same(target.tokenAddress, tokenFor(source).address) ||
-        !same(target.sourceNoteId, note.id) ||
-        !same(ec.starkCurve.getStarkKey(target.recipientAccountPrivateKey), target.publicKey) ||
-        !same(hash.calculateContractAddressFromHash(target.publicKey, OZ_ACCOUNT_CLASS,
-          [target.publicKey], 0), target.recipientAddress) ||
-        BigInt(target.recipientViewingKey) <= 0n) throw new Error();
-  } catch {
-    throw new Error('The recovery file does not match this note or its new account.');
-  }
-  return target;
-}
-function walletReady(pkg) {
-  return pkg.signingMode !== 'wallet' ||
-    (currentWallet() && same(currentWallet().address, pkg.recipientAddress));
-}
-function renderWalletConnection() {
-  if (!state.note || state.package?.signingMode !== 'wallet') return;
-  const wallet = currentWallet();
-  const expected = hex(state.package.recipientAddress);
-  const matching = wallet && same(wallet.address, state.package.recipientAddress);
-  elements.walletStatus.textContent = matching
-    ? `Wallet connected and matches this note: ${expected}. You can withdraw to a different receiving address below.`
-    : wallet
-      ? `Wrong account connected: ${hex(wallet.address)}. This note requires ${expected}. Switch accounts in Braavos, then reconnect.`
-      : `Connect the Braavos account that created this note: ${expected}. You can send the withdrawal to a different address.`;
-  elements.walletStatus.classList.toggle('error', Boolean(wallet && !matching));
-  elements.connectWallet.textContent = matching ? 'Connected' : 'Connect wallet';
-}
-function requireWalletToSpend(pkg) {
-  if (!walletReady(pkg)) {
-    throw new Error(currentWallet()
-      ? `The connected wallet ${short(currentWallet().address)} does not match this note’s account ${short(pkg.recipientAddress)}. Switch Braavos accounts and reconnect.`
-      : 'This older note is tied to its original wallet. Connect that Braavos account above to withdraw.');
+  if (BigInt(pkg.recipientViewingKey) <= 0n ||
+      BigInt(pkg.recipientViewingKey) >= ec.starkCurve.CURVE.n / 2n ||
+      !same(ec.starkCurve.getStarkKey(pkg.recipientAccountPrivateKey), pkg.publicKey) ||
+      !same(hash.calculateContractAddressFromHash(pkg.publicKey, OZ_ACCOUNT_CLASS,
+        [pkg.publicKey], 0), pkg.recipientAddress)) {
+    throw new Error('The note file signing key does not match its account address.');
   }
 }
-function makeClient(pkg, requireSigner = true) {
+function makeClient(pkg) {
   const rpc = new RpcProvider({ nodeUrl: RPC_URL });
-  if (requireSigner) requireWalletToSpend(pkg);
-  const wallet = pkg.signingMode === 'wallet' && walletReady(pkg) ? currentWallet() : null;
-  const account = wallet?.account ?? (pkg.recipientAccountPrivateKey
-    ? new Account({ provider: rpc, address: pkg.recipientAddress,
-      signer: pkg.recipientAccountPrivateKey, cairoVersion: '1' })
-    : { address: pkg.recipientAddress, signer: {
-      async signTransaction() { throw new Error('Reconnect the wallet that created this note to approve spending.'); },
-    } });
+  const account = new Account({ provider: rpc, address: pkg.recipientAddress,
+    signer: pkg.recipientAccountPrivateKey, cairoVersion: '1' });
   const pool = new Contract({ abi: poolArtifact.abi, address: POOL, providerOrAccount: rpc });
   const transfers = createPrivateTransfers({
-    account: wallet ? { address: wallet.address, signer: proofSigner(wallet) } : account,
+    account,
     viewingKeyProvider: { getViewingKey: async () => BigInt(pkg.recipientViewingKey) },
     provingProvider: new ProvingServiceProofProvider(PROVER_URL, CHAIN_ID, {
       requestTimeoutMs: 1_800_000, retry: { maxRetries: 0 },
@@ -284,30 +232,8 @@ function makeClient(pkg, requireSigner = true) {
     discoveryProvider: new ContractDiscoveryProvider(pool),
     poolContractAddress: POOL,
   });
-  return { rpc, account, transfers, wallet };
+  return { rpc, account, transfers };
 }
-const refreshWallets = watchWalletChoices(elements.walletChoice);
-elements.connectWallet.addEventListener('click', async () => {
-  try {
-    refreshWallets();
-    if (!elements.walletChoice.value) throw new Error('Select an installed wallet extension.');
-    const wallet = await connectWallet(elements.walletChoice.value);
-    renderWalletConnection();
-    if (state.package?.signingMode === 'wallet' && !same(wallet.address, state.package.recipientAddress)) {
-      throw new Error(`Connected ${hex(wallet.address)}, but this note requires ${hex(state.package.recipientAddress)}. Switch Braavos accounts and reconnect.`);
-    }
-    status(state.note ? `Connected ${short(wallet.address)}. The private note is ready to spend.`
-      : `Connected ${short(wallet.address)}. Load a private note or recovery file.`);
-  } catch (error) { status(error.message || 'Wallet connection failed.', 'error'); }
-});
-window.addEventListener('tornado-wallet-changed', () => {
-  renderWalletConnection();
-  if (!currentWallet()) {
-    if (state.package?.signingMode === 'wallet' && state.note) {
-      status('Wallet disconnected. You can still view this balance; reconnect the matching wallet to spend it.');
-    }
-  }
-});
 async function discover(pkg, rpc, transfers) {
   const chain = await rpc.getChainId();
   if (chain !== CHAIN_ID || !same(await rpc.getClassHashAt(POOL, 'latest'), POOL_CLASS)) {
@@ -320,12 +246,8 @@ async function discover(pkg, rpc, transfers) {
 
 elements.file.addEventListener('change', async () => {
   state.package = null; state.note = null; state.notes = []; state.exportNote = null; state.exportChangeNote = null;
-  state.portableTarget = null;
-  elements.makePortable.textContent = 'Step 1: Download portable recovery file';
-  elements.portableFile.value = '';
   elements.download.classList.add('hidden');
   elements.downloadChange.classList.add('hidden');
-  elements.portableTools.classList.add('hidden');
   elements.notePickerWrap.classList.add('hidden');
   elements.noteDetails.classList.add('hidden');
   elements.reviewButton.disabled = true;
@@ -339,11 +261,9 @@ elements.file.addEventListener('change', async () => {
     elements.uploadTitle.textContent = file.name;
     elements.uploadSubtitle.textContent = 'Loaded in this tab only';
     elements.find.disabled = false;
-    status(pkg.signingMode === 'wallet'
-      ? 'Note file loaded. Find its balance, then connect the original wallet to withdraw or make it portable.'
-      : pkg.recovery && pkg.sourceNoteId && !pkg.noteId
-        ? 'Portable setup file loaded. It can recover a completed transfer, but the first download alone does not move funds. Find available balance to check.'
-        : 'Portable note loaded. Find its balance, then withdraw to any Starknet address.');
+    status(pkg.format === 'tornado-note-setup-v1' && !pkg.noteId
+      ? 'Note setup file loaded. Find available balance to recover a confirmed deposit.'
+      : 'Private note loaded. Find its balance, then withdraw to any Starknet address.');
   } catch (error) { status(error.message || 'Could not read the note file.', 'error'); }
 });
 
@@ -352,12 +272,12 @@ elements.find.addEventListener('click', async () => {
   busy(true);
   try {
     status(`Checking the pool and discovering unspent ${tokenFor(state.package).symbol} notes. This can take a minute.`);
-    const { rpc, transfers } = makeClient(state.package, false);
+    const { rpc, transfers } = makeClient(state.package);
     const notes = await discover(state.package, rpc, transfers);
     state.notes = notes.filter(note => BigInt(note.amount) > 0n && (note.open === false || note.open === true));
     if (!state.notes.length) {
-      if (state.package.recovery && state.package.sourceNoteId && !state.package.noteId) {
-        throw new Error('This setup recovery file has no funded note yet. Load your original Braavos note, find its balance, connect Braavos, then use “Resume with a saved portable recovery file” to finish Step 2.');
+      if (state.package.format === 'tornado-note-setup-v1' && !state.package.noteId) {
+        throw new Error('This setup file has no funded note yet. Complete its deposit first.');
       }
       throw new Error(`No unspent private ${tokenFor(state.package).symbol} notes were found for this account.`);
     }
@@ -376,57 +296,12 @@ elements.find.addEventListener('click', async () => {
     if (state.note && !exact) {
       offerDownload(packageFor(state.note, state.package), 'The uploaded note was spent. A newer unspent note was found. Download its updated note file before continuing.');
     } else {
-      status(state.note ? (walletReady(state.package)
-        ? 'Unspent note found. Choose the token to receive and enter an amount.'
-        : 'Unspent note found. Reconnect the matching wallet above to spend it.')
+      status(state.note ? 'Unspent note found. Choose the token to receive and enter an amount.'
         : 'Choose the note you want to spend.');
     }
   } catch (error) { status(error.message || 'Could not discover notes.', 'error'); }
   finally { busy(false); }
 });
-
-async function submitPortableProof(rpc, result, provingBlock) {
-  const { call, proof } = result.callAndProof;
-  if (!same(call.contractAddress, POOL) || call.entrypoint !== 'apply_actions' ||
-      !proof.data || proof.proofFacts?.length !== 9 || !same(proof.proofFacts[4], provingBlock) ||
-      provingBlock + 450 <= await rpc.getBlockNumber()) {
-    throw new Error('The portable note proof is invalid or expired. Try again.');
-  }
-  const response = await fetch(`${location.origin}/relay/submit`, { method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ call, proof: { data: proof.data, proofFacts: proof.proofFacts } }),
-    signal: AbortSignal.timeout(120_000) });
-  const body = await response.json();
-  if (!response.ok || !body.transactionHash) throw new Error(body.error || 'The relay rejected the portable note proof.');
-  elements.txLink.href = `https://sepolia.voyager.online/tx/${body.transactionHash}`;
-  elements.txLink.classList.remove('hidden');
-  const receipt = await rpc.waitForTransaction(body.transactionHash, {
-    retryInterval: 4000, successStates: ['ACCEPTED_ON_L2', 'ACCEPTED_ON_L1'],
-  });
-  if (!receipt.isSuccess()) throw new Error(`Transaction ${body.transactionHash} failed on Sepolia.`);
-  return { transactionHash: body.transactionHash, receipt };
-}
-
-async function portableProvingBlock(rpc, target, requireRegistration) {
-  const expectedKey = derivePublicKey(BigInt(target.recipientViewingKey));
-  for (let attempt = 0; attempt < 180; attempt++) {
-    const block = await rpc.getBlockNumber() - 12;
-    try {
-      const classHash = await rpc.getClassHashAt(target.recipientAddress, block);
-      if (same(classHash, OZ_ACCOUNT_CLASS)) {
-        if (!requireRegistration || same((await rpc.callContract({ contractAddress: POOL,
-          entrypoint: 'get_public_key', calldata: [target.recipientAddress] }, block))[0], expectedKey)) {
-          return block;
-        }
-      }
-    } catch { /* The prover's historical block has not reached the new account yet. */ }
-    status(requireRegistration
-      ? 'Waiting for the new viewing key to reach the prover’s Sepolia block.'
-      : 'Waiting for the new account to reach the prover’s Sepolia block.');
-    await new Promise(resolve => setTimeout(resolve, 10_000));
-  }
-  throw new Error('Sepolia did not finalize the portable account in time. Keep the recovery file and retry.');
-}
 
 async function noteProvingBlock(rpc, pkg) {
   const creation = pkg.withdrawalTransaction ?? pkg.swapTransaction ?? pkg.depositTransaction;
@@ -443,128 +318,7 @@ async function noteProvingBlock(rpc, pkg) {
   throw new Error('Sepolia did not finalize this note in time. Try again later.');
 }
 
-elements.portableFile.addEventListener('change', async () => {
-  try {
-    if (!state.note || state.package?.signingMode !== 'wallet') {
-      throw new Error('Load and find the original Braavos note first.');
-    }
-    const file = elements.portableFile.files?.[0];
-    if (!file) return;
-    if (file.size > 1_000_000) throw new Error('The recovery file is too large.');
-    const target = validatePortableTarget(JSON.parse(await file.text()), state.package, state.note);
-    state.portableTarget = target;
-    elements.makePortable.textContent = 'Step 2: Convert note with Braavos';
-    status('Saved portable recovery file loaded. The note has not moved yet. Click Step 2 and approve the account creation and private transfer in Braavos.');
-  } catch (error) { status(error.message || 'Could not load the portable recovery file.', 'error'); }
-});
-
-elements.makePortable.addEventListener('click', async () => {
-  if (state.busy || !state.note || !state.package || state.package.signingMode !== 'wallet') return;
-  try {
-    requireWalletToSpend(state.package);
-    const source = state.package;
-    const note = state.note;
-    const selected = tokenFor(source);
-    if (!state.portableTarget || !same(state.portableTarget.sourceNoteId, note.id)) {
-      // The private key stays in this browser and in the downloaded recovery file.
-      const privateKey = hex(generateRandom());
-      const viewingKey = hex(generateRandom());
-      const publicKey = ec.starkCurve.getStarkKey(privateKey);
-      const address = hash.calculateContractAddressFromHash(publicKey, OZ_ACCOUNT_CLASS, [publicKey], 0);
-      const target = { network: 'Starknet Sepolia', poolAddress: POOL,
-        tokenAddress: selected.address, tokenSymbol: selected.symbol,
-        recipientAddress: address, recipientAccountPrivateKey: privateKey,
-        recipientViewingKey: viewingKey, signingMode: 'note', recovery: true,
-        sourceNoteId: hex(note.id), publicKey };
-      state.portableTarget = target;
-      downloadJson(target, `tornado-portable-recovery-${hex(note.id).slice(2, 12)}.json`);
-      elements.makePortable.textContent = 'Step 2: Convert note with Braavos';
-      status('Step 1 complete: recovery file downloaded. The note has NOT moved yet. Save the file, then click Step 2 and approve the conversion in Braavos.');
-      return;
-    }
-    const target = state.portableTarget;
-    const wallet = currentWallet();
-    if (!wallet || !same(wallet.address, source.recipientAddress)) throw new Error('Reconnect the wallet that created this note.');
-    busy(true);
-    const rpc = new RpcProvider({ nodeUrl: RPC_URL });
-    if (await rpc.getChainId() !== CHAIN_ID || !same(await rpc.getClassHashAt(POOL, 'latest'), POOL_CLASS) ||
-        !same(target.sourceNoteId, note.id)) throw new Error('The pool, network, or selected note changed.');
-    if (!same((await poolCall(rpc, 'nullifier_exists', [String(compute_nullifier(
-      BigInt(note.witness.channelKey), BigInt(selected.address), note.witness.nonce,
-      BigInt(source.recipientViewingKey)))]))[0], 0n)) {
-      throw new Error('The original note has already been spent. Find available balance again.');
-    }
-    let deployedClass = null;
-    try { deployedClass = await rpc.getClassHashAt(target.recipientAddress, 'latest'); }
-    catch { /* Counterfactual address has no contract yet. */ }
-    if (deployedClass && !same(deployedClass, OZ_ACCOUNT_CLASS)) throw new Error('Unexpected contract at portable account address.');
-    if (!deployedClass) {
-      status('Creating the private note account. Approve this one-time Sepolia transaction in your wallet.');
-      const result = await wallet.account.deployContract({ classHash: OZ_ACCOUNT_CLASS,
-        salt: target.publicKey, unique: false, constructorCalldata: [target.publicKey] });
-      if (!same(result.contract_address, target.recipientAddress)) throw new Error('The deployed account address differs from the recovery file.');
-    }
-    if (!same(await rpc.getClassHashAt(target.recipientAddress, 'latest'), OZ_ACCOUNT_CLASS)) {
-      throw new Error('The portable account was not deployed as expected.');
-    }
-    const registered = (await poolCall(rpc, 'get_public_key', [target.recipientAddress]))[0];
-    if (same(registered, 0n)) {
-      status('Registering the portable account with the private pool. The VPS is generating its proof.');
-      const { transfers } = makeClient(target);
-      const block = await portableProvingBlock(rpc, target, false);
-      const proof = await transfers.build({ autoRegister: true,
-        autoDiscover: { notes: 'refresh', channels: 'refresh' }, provingBlockId: block })
-        .register().execute({ provingBlockId: block });
-      await submitPortableProof(rpc, proof, block);
-    } else if (!same(registered, derivePublicKey(BigInt(target.recipientViewingKey)))) {
-      throw new Error('The portable account has a different viewing key. Keep the recovery file and stop.');
-    }
-    if (!same((await poolCall(rpc, 'get_public_key', [target.recipientAddress]))[0],
-      derivePublicKey(BigInt(target.recipientViewingKey)))) {
-      throw new Error('The portable viewing key was not registered.');
-    }
-    if (!currentWallet() || currentWallet().account !== wallet.account) throw new Error('The original wallet disconnected. Reconnect it and retry.');
-    status('Moving the private balance to the portable note. Approve the private proof in your wallet.');
-    const { transfers: sourceTransfers } = makeClient(source);
-    const block = await portableProvingBlock(rpc, target, true);
-    const proof = await sourceTransfers.build({ autoSetup: true,
-      autoDiscover: { notes: 'refresh', channels: 'refresh' }, provingBlockId: block })
-      .with(selected.address).inputs(note)
-      .transfer({ recipient: target.recipientAddress, amount: BigInt(note.amount) })
-      .execute({ provingBlockId: block });
-    const { transactionHash, receipt } = await submitPortableProof(rpc, proof, block);
-    elements.txLink.href = `https://sepolia.voyager.online/tx/${transactionHash}`;
-    elements.txLink.classList.remove('hidden');
-    const events = receipt.events.filter(event => same(event.from_address, POOL));
-    const created = events.find(event => same(event.keys[0], hash.getSelectorFromName('EncNoteCreated')));
-    if (!created) throw new Error('Transfer settled, but its note event needs review. Use the portable recovery file to find the note.');
-    status('Private transfer confirmed. Finding the portable note.');
-    const { transfers: targetTransfers } = makeClient(target);
-    let newNote;
-    for (let i = 0; i < 12 && !newNote; i++) {
-      const notes = await discover(target, rpc, targetTransfers);
-      newNote = notes.find(item => same(item.id, created.keys[1]));
-      if (!newNote) await new Promise(resolve => setTimeout(resolve, 5000));
-    }
-    if (!newNote || !same(newNote.amount, note.amount)) {
-      throw new Error('Transfer succeeded, but note indexing is delayed. Load the portable recovery file and find its balance.');
-    }
-    const portableNote = packageFor(newNote, target, transactionHash);
-    portableNote.signingMode = 'note';
-    state.package = portableNote;
-    state.notes = [newNote]; state.note = newNote; state.portableTarget = null;
-    elements.notePicker.replaceChildren(new Option(`${format(BigInt(newNote.amount))} ${selected.symbol} · ${short(newNote.id)}`, hex(newNote.id)));
-    elements.notePickerWrap.classList.add('hidden');
-    renderNote();
-    offerDownload(portableNote, `Portable ${selected.symbol} note is ready. Download the new note file. It can authorize withdrawals from any device without Braavos.`);
-  } catch (error) { status(error.message || 'Could not make the note portable.', 'error'); }
-  finally { busy(false); }
-});
-
 elements.notePicker.addEventListener('change', () => {
-  state.portableTarget = null;
-  elements.makePortable.textContent = 'Step 1: Download portable recovery file';
-  elements.portableFile.value = '';
   state.note = state.notes.find(note => same(note.id, elements.notePicker.value)) ?? null;
   renderNote();
   if (state.note && !same(state.note.id, state.package.noteId)) {
@@ -583,7 +337,6 @@ elements.form.addEventListener('submit', async event => {
   event.preventDefault();
   try {
     if (!state.note || !state.package) throw new Error('Load an unspent note first.');
-    requireWalletToSpend(state.package);
     const amount = parseAmount(elements.amount.value);
     if (amount > BigInt(state.note.amount)) throw new Error('Amount exceeds the private note balance.');
     if (swapping()) { await showSwapReview(amount); return; }
@@ -592,12 +345,7 @@ elements.form.addEventListener('submit', async event => {
     elements.reviewRecipient.textContent = recipient;
     elements.reviewRemaining.textContent = `${format(BigInt(state.note.amount) - amount)} ${tokenFor(state.package).symbol}`;
     elements.dialog.showModal();
-  } catch (error) {
-    status(error.message, 'error');
-    if (state.package?.signingMode === 'wallet' && !walletReady(state.package)) {
-      elements.portableTools.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-  }
+  } catch (error) { status(error.message, 'error'); }
 });
 
 async function showSwapReview(amount) {
@@ -690,9 +438,6 @@ elements.swapConfirm.addEventListener('click', async () => {
       throw new Error('The prover returned an unexpected swap proof.');
     }
     if (provingBlock + 450 <= await rpc.getBlockNumber()) throw new Error('Proof expired. Please try again.');
-    if (pkg.signingMode === 'wallet' && (!currentWallet() || !same(currentWallet().address, pkg.recipientAddress))) {
-      throw new Error('Wallet changed during proof generation.');
-    }
     status('Submitting the private test swap to Starknet Sepolia.');
     const response = await fetch(`${location.origin}/relay/submit-test-swap`, { method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -806,9 +551,6 @@ async function submitEkuboSwap() {
       throw new Error('The prover returned an unexpected swap proof.');
     }
     if (provingBlock + 450 <= await rpc.getBlockNumber()) throw new Error('Proof expired. Review a fresh quote and try again.');
-    if (pkg.signingMode === 'wallet' && (!currentWallet() || !same(currentWallet().address, pkg.recipientAddress))) {
-      throw new Error('Wallet changed during proof generation.');
-    }
     status('Submitting the private Ekubo swap to Starknet Sepolia.');
     const response = await fetch(`${location.origin}/relay/submit-ekubo-swap`, { method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -908,9 +650,6 @@ elements.confirm.addEventListener('click', async () => {
     }
     if (provingBlock + 450 <= await rpc.getBlockNumber()) throw new Error('Proof expired. Please try again.');
     status('Submitting withdrawal to Starknet Sepolia.');
-    if (pkg.signingMode === 'wallet' && (!currentWallet() || !same(currentWallet().address, pkg.recipientAddress))) {
-      throw new Error('Wallet changed during proof generation.');
-    }
     const response = await fetch(`${location.origin}/relay/submit`, { method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ call, proof: { data: proof.data, proofFacts: proof.proofFacts } }),

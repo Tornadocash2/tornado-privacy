@@ -3,7 +3,5 @@
 /* User supplied Tornado mark; screen blending makes the image's black background match the page. */
 .brand-mark{display:block;width:40px;height:40px;object-fit:contain;background:transparent;border-radius:0;mix-blend-mode:screen}
 .intro-symbol{display:block;width:72px;height:72px;object-fit:contain;margin-bottom:18px;mix-blend-mode:screen}
-.mode-tabs{display:flex;gap:8px;margin:-20px 0 42px}.mode-tab{background:#14221a;border:1px solid #385946;border-radius:9px;color:#bcebd1;padding:10px 20px;font-weight:700}.mode-tab.active{background:#61e6b0;border-color:#61e6b0;color:#092018}#deposit-account-file,#portable-recovery-file{position:absolute;width:1px;height:1px;opacity:0}#deposit-account-details code{max-width:70%}
+.mode-tabs{display:flex;gap:8px;margin:-20px 0 42px}.mode-tab{background:#14221a;border:1px solid #385946;border-radius:9px;color:#bcebd1;padding:10px 20px;font-weight:700}.mode-tab.active{background:#61e6b0;border-color:#61e6b0;color:#092018}#deposit-account-file{position:absolute;width:1px;height:1px;opacity:0}#deposit-account-details code{max-width:70%}
 .wallet-row{display:flex;gap:10px;margin:0 0 12px}.wallet-row select{flex:1;min-width:0}.wallet-row button{white-space:nowrap}.recovery-check{display:flex;align-items:center;gap:10px;margin:12px 0 24px;color:#dbece2;font-size:13px}.recovery-check input{width:18px;height:18px;accent-color:#61e6b0}@media(max-width:530px){.wallet-row{flex-direction:column}}
-
-.wallet-status{overflow-wrap:anywhere}
