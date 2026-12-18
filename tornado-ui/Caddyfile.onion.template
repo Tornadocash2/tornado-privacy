@@ -1,4 +1,4 @@
-139.99.46.107.sslip.io {
+{$TORNADO_PUBLIC_HOST} {
     encode gzip
     header Onion-Location "http://4xvqlixrkcajagrxzfy2pkqknk277r4bw2clpencfbupgjatnjlkklad.onion{uri}"
 
