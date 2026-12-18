@@ -10,7 +10,7 @@ const SWAP_CLASS = '0x02ce2be0c6f9e6746759a10162ae1cadd42dcbc5e9ffffe1bffe638792
 const BTC_CLASS = '0x04b98f7b01b90b60a16197a48be451aba6a280e3edbcf907c05c6691f5a8d819';
 const LIQUIDITY = 5n * 10n ** 18n;
 const accountConfig = JSON.parse(readFileSync(process.env.TORNADO_RELAY_ACCOUNT ?? '/home/ubuntu/tornado-relay/account.json', 'utf8'));
-const rpc = new RpcProvider({ nodeUrl: process.env.SEPOLIA_POOL_RPC ?? 'https://139.99.46.107.sslip.io/rpc' });
+const rpc = new RpcProvider({ nodeUrl: process.env.SEPOLIA_POOL_RPC ?? 'http://127.0.0.1:9081/rpc' });
 const account = new Account({ provider: rpc, address: accountConfig.address, signer: accountConfig.privateKey, cairoVersion: '1' });
 const same = (a, b) => BigInt(a) === BigInt(b);
 const balance = async (token, holder) => {
