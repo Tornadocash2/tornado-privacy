@@ -19,6 +19,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "fee_policy_tests"
+version = "0.1.0"
+dependencies = [
+ "privacy",
+]
+
+[[package]]
 name = "openzeppelin"
 version = "3.0.0"
 source = "registry+https://scarbs.xyz/"

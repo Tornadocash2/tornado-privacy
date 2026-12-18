@@ -1,0 +1,148 @@
+139.99.46.107.sslip.io {
+    encode gzip
+    header Onion-Location "http://4xvqlixrkcajagrxzfy2pkqknk277r4bw2clpencfbupgjatnjlkklad.onion{uri}"
+
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        Content-Security-Policy "default-src 'self'; connect-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+        Referrer-Policy "no-referrer"
+        X-Content-Type-Options "nosniff"
+        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+        Cache-Control "no-store"
+    }
+
+    handle /rpc {
+        rewrite * /starknet/version/rpc/v0_10/{$ALCHEMY_RPC_KEY}
+        reverse_proxy https://starknet-sepolia.g.alchemy.com {
+            header_up Host starknet-sepolia.g.alchemy.com
+            header_up -Authorization
+        }
+    }
+
+    handle /prover {
+        rewrite * /
+        reverse_proxy 127.0.0.1:9902 {
+            header_up -Authorization
+        }
+    }
+
+    handle /relay/fee-policy {
+        rewrite * /fee-policy
+        reverse_proxy 127.0.0.1:9903 {
+            header_up Authorization "Bearer {$TORNADO_RELAY_TOKEN}"
+        }
+    }
+
+    handle /relay/submit-private-token-fee {
+        rewrite * /submit-private-token-fee
+        reverse_proxy 127.0.0.1:9903 {
+            header_up Authorization "Bearer {$TORNADO_RELAY_TOKEN}"
+        }
+    }
+
+    handle /relay/submit-test-swap {
+        rewrite * /submit-test-swap
+        reverse_proxy 127.0.0.1:9903 {
+            header_up Authorization "Bearer {$TORNADO_RELAY_TOKEN}"
+        }
+    }
+    handle /relay/submit-ekubo-swap {
+        rewrite * /submit-ekubo-swap
+        reverse_proxy 127.0.0.1:9903 {
+            header_up Authorization "Bearer {$TORNADO_RELAY_TOKEN}"
+        }
+    }
+    handle /relay/quote-ekubo {
+        rewrite * /quote-ekubo
+        reverse_proxy 127.0.0.1:9903 {
+            header_up Authorization "Bearer {$TORNADO_RELAY_TOKEN}"
+        }
+    }
+
+    handle /relay/submit {
+        rewrite * /submit
+        reverse_proxy 127.0.0.1:9903 {
+            header_up Authorization "Bearer {$TORNADO_RELAY_TOKEN}"
+        }
+    }
+
+    handle {
+        root * /var/www/tornado
+        try_files {path} /index.html
+        file_server
+    }
+}
+
+:9081 {
+    bind 127.0.0.1
+    encode gzip
+
+    header {
+        Content-Security-Policy "default-src 'self'; connect-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+        Referrer-Policy "no-referrer"
+        X-Content-Type-Options "nosniff"
+        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+        Cache-Control "no-store"
+    }
+
+    handle /rpc {
+        rewrite * /starknet/version/rpc/v0_10/{$ALCHEMY_RPC_KEY}
+        reverse_proxy https://starknet-sepolia.g.alchemy.com {
+            header_up Host starknet-sepolia.g.alchemy.com
+            header_up -Authorization
+        }
+    }
+
+    handle /prover {
+        rewrite * /
+        reverse_proxy 127.0.0.1:9902 {
+            header_up -Authorization
+        }
+    }
+
+    handle /relay/fee-policy {
+        rewrite * /fee-policy
+        reverse_proxy 127.0.0.1:9903 {
+            header_up Authorization "Bearer {$TORNADO_RELAY_TOKEN}"
+        }
+    }
+
+    handle /relay/submit-private-token-fee {
+        rewrite * /submit-private-token-fee
+        reverse_proxy 127.0.0.1:9903 {
+            header_up Authorization "Bearer {$TORNADO_RELAY_TOKEN}"
+        }
+    }
+
+    handle /relay/submit-test-swap {
+        rewrite * /submit-test-swap
+        reverse_proxy 127.0.0.1:9903 {
+            header_up Authorization "Bearer {$TORNADO_RELAY_TOKEN}"
+        }
+    }
+    handle /relay/submit-ekubo-swap {
+        rewrite * /submit-ekubo-swap
+        reverse_proxy 127.0.0.1:9903 {
+            header_up Authorization "Bearer {$TORNADO_RELAY_TOKEN}"
+        }
+    }
+    handle /relay/quote-ekubo {
+        rewrite * /quote-ekubo
+        reverse_proxy 127.0.0.1:9903 {
+            header_up Authorization "Bearer {$TORNADO_RELAY_TOKEN}"
+        }
+    }
+
+    handle /relay/submit {
+        rewrite * /submit
+        reverse_proxy 127.0.0.1:9903 {
+            header_up Authorization "Bearer {$TORNADO_RELAY_TOKEN}"
+        }
+    }
+
+    handle {
+        root * /var/www/tornado
+        try_files {path} /index.html
+        file_server
+    }
+}

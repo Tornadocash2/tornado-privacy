@@ -107,6 +107,11 @@ pub struct FeeCollectorSet {
 }
 
 #[derive(Serde, Copy, Debug, Drop, PartialEq, starknet::Event)]
+pub struct TrustedRelayerSet {
+    pub trusted_relayer: ContractAddress,
+}
+
+#[derive(Serde, Copy, Debug, Drop, PartialEq, starknet::Event)]
 pub struct ProofValidityBlocksSet {
     /// The number of blocks that a proof is valid for.
     pub proof_validity_blocks: u64,

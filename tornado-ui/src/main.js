@@ -1,13 +1,18 @@
-import { Account, Contract, RpcProvider, constants, hash } from 'starknet';
-import { createPrivateTransfers, ProvingServiceProofProvider } from '../../sdk/dist/index.js';
+import { Account, Contract, RpcProvider, constants, ec, hash } from 'starknet';
+import { createPrivateTransfers, Open, ProvingServiceProofProvider } from '../../sdk/dist/index.js';
 import { ContractDiscoveryProvider } from '../../sdk/dist/internal/contract-discovery.js';
 import { compute_nullifier } from '../../sdk/dist/utils/hashes.js';
 import poolArtifact from '../../target/release/privacy_Privacy.contract_class.json';
 import { TOKENS } from '../../tornado-relay/private-token-fee.mjs';
+import { TEST_SWAP, TEST_SWAP_CLASS } from '../../tornado-relay/private-test-swap.mjs';
+import { ETH, EKUBO_EXECUTOR, EKUBO_EXECUTOR_CLASS, EKUBO_ROUTER,
+  EKUBO_ROUTER_CLASS, POOL_FEE, POOL_TICK_SPACING } from '../../tornado-relay/private-ekubo-swap.mjs';
+import { downloadJson } from './wallet.js';
 import './style.css';
 
 const POOL = '0x01ddf86198ccd47eb5f0e7968f3921c79f5651908f5a8092be627d8681353095';
-const POOL_CLASS = '0x3b507b234b12bc858fa4bf66ad63fd18aaea60e69f5bf4cc79f4bd22e87f7c4';
+const POOL_CLASS = '0x4b9ec2a4e47af4b9e9cd6f5ba8bcef86aeb4c648b52af08607bf8379ccfac43';
+const OZ_ACCOUNT_CLASS = '0x5b4b537eaa2399e3aa99c4e2e0208ebd6c71bc1467938cd52c798c601e43564';
 const TEST_BTC = '0x046c8595568ad2919e1c1df2acefa5dfa283042906997943cccd4b22f0499470';
 const STRK = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
 const UNIT = 10n ** 18n;
@@ -36,21 +41,33 @@ const elements = {
   available: $('available-amount'), noteId: $('note-id'),
   notePickerWrap: $('note-picker-wrap'), notePicker: $('note-picker'),
   form: $('withdraw-form'), amount: $('amount'), maxAmount: $('max-amount'),
-  recipient: $('recipient'), useMax: $('use-max'), reviewButton: $('review-button'),
+  recipient: $('recipient'), recipientLabel: $('recipient-label'), recipientHelp: $('recipient-help'),
+  outputToken: $('output-token'), actionTitle: $('withdraw-action-title'), actionSubtitle: $('withdraw-action-subtitle'),
+  amountLabel: $('withdraw-amount-label'), useMax: $('use-max'), reviewButton: $('review-button'),
   balanceLarge: $('balance-large'), remainingPreview: $('remaining-preview'),
   statusPanel: $('status-panel'), statusText: $('status-text'),
   txLink: $('transaction-link'), download: $('download-note'),
+  downloadChange: $('download-change-note'), swapHelp: $('swap-help'),
+  swapDialog: $('swap-dialog'), swapConfirm: $('swap-confirm-button'),
+  swapReviewAmount: $('swap-review-amount'), swapReviewOutput: $('swap-review-output'),
+  swapReviewFee: $('swap-review-fee'), swapReviewRemaining: $('swap-review-remaining'),
+  swapReviewTitle: $('swap-review-title'), swapReviewOutputLabel: $('swap-review-output-label'),
+  swapReviewFeeLabel: $('swap-review-fee-label'), swapReviewMinimumRow: $('swap-review-minimum-row'),
+  swapReviewMinimum: $('swap-review-minimum'), swapReviewHelp: $('swap-review-help'),
   dialog: $('review-dialog'), reviewAmount: $('review-amount'),
   reviewRecipient: $('review-recipient'), reviewRemaining: $('review-remaining'),
   confirm: $('confirm-button'),
   tokenLabel: $('withdraw-token-label'), amountUnit: $('withdraw-amount-unit'),
   balanceUnit: $('withdraw-balance-unit'),
+  remainingLabel: $('remaining-label'), swapOutputRow: $('swap-output-row'), swapOutputLabel: $('swap-output-label'),
+  swapOutputPreview: $('swap-output-preview'),
 };
 
-const state = { package: null, notes: [], note: null, exportNote: null, busy: false };
+const state = { package: null, notes: [], note: null, exportNote: null, exportChangeNote: null, busy: false, quote: null };
 const same = (a, b) => a != null && b != null && BigInt(a) === BigInt(b);
 const hex = value => `0x${BigInt(value).toString(16)}`;
 const short = value => `${hex(value).slice(0, 10)}…${hex(value).slice(-8)}`;
+const outputFee = amount => (amount + 99n) / 100n;
 const tokenFor = pkg => TOKENS.find(item => same(item.address, pkg?.tokenAddress ?? pkg?.testBTCToken ?? TEST_BTC));
 const format = value => {
   const whole = value / UNIT;
@@ -88,17 +105,41 @@ function busy(value) {
   elements.find.disabled = value || !state.package;
   elements.reviewButton.disabled = value || !state.note;
   elements.confirm.disabled = value;
+  elements.outputToken.disabled = value || !state.note;
+  elements.swapConfirm.disabled = value;
 }
-function packageFor(note, prior, withdrawalTransaction = null) {
-  const selected = tokenFor(prior);
+const marketSwapping = () => elements.outputToken.value === ETH && same(tokenFor(state.package)?.address, STRK);
+const swapping = () => elements.outputToken.value === TEST_BTC || marketSwapping();
+function renderAction() {
+  const swap = swapping() && state.note && same(tokenFor(state.package)?.address, STRK);
+  const market = marketSwapping();
+  elements.actionTitle.textContent = swap ? 'Set private swap' : 'Set withdrawal';
+  elements.actionSubtitle.textContent = swap ? `Choose how much STRK to turn into private ${market ? 'ETH' : 'TestBTC'}.` : 'Choose the amount and receiving wallet.';
+  elements.amountLabel.textContent = swap ? 'STRK to swap' : 'Amount to withdraw';
+  elements.recipientLabel.classList.toggle('hidden', swap);
+  elements.recipient.classList.toggle('hidden', swap);
+  elements.recipientHelp.classList.toggle('hidden', swap);
+  elements.recipient.required = !swap;
+  elements.swapHelp.classList.toggle('hidden', !swap);
+  elements.swapOutputRow.classList.toggle('hidden', !swap);
+  elements.remainingLabel.textContent = swap ? 'Private STRK change' : 'After withdrawal';
+  elements.reviewButton.innerHTML = swap ? `Review ${market ? 'ETH' : 'TestBTC'} swap <span>→</span>` : 'Review withdrawal <span>→</span>';
+  elements.swapOutputLabel.textContent = `Private ${market ? 'ETH' : 'TestBTC'} after fee`;
+  elements.swapHelp.textContent = market
+    ? 'Ekubo Sepolia liquidity sets this testnet rate. It may differ greatly from mainnet. Review the quoted ETH and minimum received; the pool takes 1% of the ETH output. The result stays private.'
+    : 'Fixed test quote: 1 STRK becomes 1 mock TestBTC before the pool takes 1% of the output. TestBTC has no BTC value.';
+  renderPreview();
+}
+function packageFor(note, prior, withdrawalTransaction = null, selected = tokenFor(prior)) {
   return {
-    network: 'Starknet Sepolia', poolAddress: POOL,
+    format: 'tornado-note-v1', network: 'Starknet Sepolia', poolAddress: POOL,
     tokenAddress: selected.address, tokenSymbol: selected.symbol,
     amountBaseUnits: String(note.amount),
     ...(selected.symbol === 'TestBTC' ? { testBTCToken: selected.address, amountTestBTC: format(BigInt(note.amount)) } : {}),
     noteId: hex(note.id), recipientAddress: prior.recipientAddress,
     recipientAccountPrivateKey: prior.recipientAccountPrivateKey,
     recipientViewingKey: prior.recipientViewingKey,
+    publicKey: prior.publicKey, accountClassHash: OZ_ACCOUNT_CLASS, signingMode: 'note',
     witness: {
       channelKey: String(note.witness.channelKey),
       nonce: Number(note.witness.nonce),
@@ -112,9 +153,24 @@ function renderNote() {
   const note = state.note;
   elements.noteDetails.classList.toggle('hidden', !note);
   elements.reviewButton.disabled = state.busy || !note;
-  if (!note) return;
+  const previousOutput = elements.outputToken.value;
+  elements.outputToken.replaceChildren();
+  if (!note) {
+    elements.outputToken.add(new Option('Load a private note first', ''));
+    elements.outputToken.disabled = true;
+    renderAction();
+    return;
+  }
   const amount = BigInt(note.amount);
   const selected = tokenFor(state.package);
+  elements.outputToken.add(new Option(`${selected.symbol} to a wallet`, selected.address));
+  if (same(selected.address, STRK)) {
+    elements.outputToken.add(new Option('ETH private swap via Ekubo Sepolia', ETH));
+    elements.outputToken.add(new Option('TestBTC private swap (fixed test)', TEST_BTC));
+  }
+  elements.outputToken.value = [...elements.outputToken.options].some(option => option.value === previousOutput)
+    ? previousOutput : selected.address;
+  elements.outputToken.disabled = state.busy;
   elements.tokenLabel.textContent = selected.symbol;
   elements.amountUnit.textContent = selected.symbol;
   elements.balanceUnit.textContent = selected.symbol;
@@ -122,14 +178,22 @@ function renderNote() {
   elements.noteId.textContent = short(note.id);
   elements.balanceLarge.textContent = format(amount);
   elements.maxAmount.textContent = format(amount);
-  renderPreview();
+  renderAction();
 }
 function renderPreview() {
-  if (!state.note) return;
+  if (!state.note) {
+    elements.remainingPreview.textContent = '—';
+    elements.swapOutputPreview.textContent = '—';
+    return;
+  }
   try {
     const amount = parseAmount(elements.amount.value);
     const available = BigInt(state.note.amount);
     elements.remainingPreview.textContent = amount <= available ? `${format(available - amount)} ${tokenFor(state.package).symbol}` : 'Exceeds balance';
+    elements.swapOutputPreview.textContent = marketSwapping() && amount <= available
+      ? (state.quote && BigInt(state.quote.amount) === amount ? `${format(BigInt(state.quote.expectedNet))} ETH estimated` : 'Review to load quote')
+      : swapping() && amount <= available && outputFee(amount) < amount
+        ? `${format(amount - outputFee(amount))} TestBTC` : '—';
   } catch { elements.remainingPreview.textContent = '—'; }
 }
 function offerDownload(pkg, message) {
@@ -140,20 +204,24 @@ function offerDownload(pkg, message) {
 function validatePackage(pkg) {
   if (!pkg || pkg.network !== 'Starknet Sepolia' || !same(pkg.poolAddress, POOL) ||
       !(pkg.tokenAddress || pkg.testBTCToken) ||
-      !tokenFor(pkg) || !pkg.recipientAddress ||
-      !pkg.recipientAccountPrivateKey || !pkg.recipientViewingKey) {
-    throw new Error('This is not a supported Tornado Sepolia private note file.');
+      !tokenFor(pkg) || pkg.signingMode !== 'note' || !pkg.recipientAddress ||
+      !pkg.recipientAccountPrivateKey || !pkg.recipientViewingKey || !pkg.publicKey ||
+      !same(pkg.accountClassHash, OZ_ACCOUNT_CLASS)) {
+    throw new Error('This page requires a note-only Tornado file. Older wallet-linked notes are no longer supported here.');
   }
   validAddress(pkg.recipientAddress);
-  BigInt(pkg.recipientAccountPrivateKey);
-  BigInt(pkg.recipientViewingKey);
+  if (BigInt(pkg.recipientViewingKey) <= 0n ||
+      BigInt(pkg.recipientViewingKey) >= ec.starkCurve.CURVE.n / 2n ||
+      !same(ec.starkCurve.getStarkKey(pkg.recipientAccountPrivateKey), pkg.publicKey) ||
+      !same(hash.calculateContractAddressFromHash(pkg.publicKey, OZ_ACCOUNT_CLASS,
+        [pkg.publicKey], 0), pkg.recipientAddress)) {
+    throw new Error('The note file signing key does not match its account address.');
+  }
 }
 function makeClient(pkg) {
   const rpc = new RpcProvider({ nodeUrl: RPC_URL });
-  const account = new Account({
-    provider: rpc, address: pkg.recipientAddress,
-    signer: pkg.recipientAccountPrivateKey, cairoVersion: '1',
-  });
+  const account = new Account({ provider: rpc, address: pkg.recipientAddress,
+    signer: pkg.recipientAccountPrivateKey, cairoVersion: '1' });
   const pool = new Contract({ abi: poolArtifact.abi, address: POOL, providerOrAccount: rpc });
   const transfers = createPrivateTransfers({
     account,
@@ -177,8 +245,9 @@ async function discover(pkg, rpc, transfers) {
 }
 
 elements.file.addEventListener('change', async () => {
-  state.package = null; state.note = null; state.notes = []; state.exportNote = null;
+  state.package = null; state.note = null; state.notes = []; state.exportNote = null; state.exportChangeNote = null;
   elements.download.classList.add('hidden');
+  elements.downloadChange.classList.add('hidden');
   elements.notePickerWrap.classList.add('hidden');
   elements.noteDetails.classList.add('hidden');
   elements.reviewButton.disabled = true;
@@ -192,7 +261,9 @@ elements.file.addEventListener('change', async () => {
     elements.uploadTitle.textContent = file.name;
     elements.uploadSubtitle.textContent = 'Loaded in this tab only';
     elements.find.disabled = false;
-    status('Note file loaded. Select “Find available balance” to check its unspent notes.');
+    status(pkg.format === 'tornado-note-setup-v1' && !pkg.noteId
+      ? 'Note setup file loaded. Find available balance to recover a confirmed deposit.'
+      : 'Private note loaded. Find its balance, then withdraw to any Starknet address.');
   } catch (error) { status(error.message || 'Could not read the note file.', 'error'); }
 });
 
@@ -203,8 +274,13 @@ elements.find.addEventListener('click', async () => {
     status(`Checking the pool and discovering unspent ${tokenFor(state.package).symbol} notes. This can take a minute.`);
     const { rpc, transfers } = makeClient(state.package);
     const notes = await discover(state.package, rpc, transfers);
-    state.notes = notes.filter(note => note.open === false && BigInt(note.amount) > 0n);
-    if (!state.notes.length) throw new Error(`No unspent private ${tokenFor(state.package).symbol} notes were found for this account.`);
+    state.notes = notes.filter(note => BigInt(note.amount) > 0n && (note.open === false || note.open === true));
+    if (!state.notes.length) {
+      if (state.package.format === 'tornado-note-setup-v1' && !state.package.noteId) {
+        throw new Error('This setup file has no funded note yet. Complete its deposit first.');
+      }
+      throw new Error(`No unspent private ${tokenFor(state.package).symbol} notes were found for this account.`);
+    }
     elements.notePicker.replaceChildren();
     for (const note of state.notes) {
       const option = document.createElement('option');
@@ -220,11 +296,27 @@ elements.find.addEventListener('click', async () => {
     if (state.note && !exact) {
       offerDownload(packageFor(state.note, state.package), 'The uploaded note was spent. A newer unspent note was found. Download its updated note file before continuing.');
     } else {
-      status(state.note ? 'Unspent note found. Enter an amount and receiving address.' : 'Choose the note you want to spend.');
+      status(state.note ? 'Unspent note found. Choose the token to receive and enter an amount.'
+        : 'Choose the note you want to spend.');
     }
   } catch (error) { status(error.message || 'Could not discover notes.', 'error'); }
   finally { busy(false); }
 });
+
+async function noteProvingBlock(rpc, pkg) {
+  const creation = pkg.withdrawalTransaction ?? pkg.swapTransaction ?? pkg.depositTransaction;
+  if (!creation) return (await rpc.getBlockNumber()) - 12;
+  const receipt = await rpc.getTransactionReceipt(creation);
+  const createdAt = Number(receipt.block_number);
+  if (!Number.isSafeInteger(createdAt)) throw new Error('The note creation transaction is not final yet. Try again shortly.');
+  for (let attempt = 0; attempt < 180; attempt++) {
+    const block = (await rpc.getBlockNumber()) - 12;
+    if (block >= createdAt) return block;
+    status('Waiting for this new note to reach the prover’s Sepolia block.');
+    await new Promise(resolve => setTimeout(resolve, 10_000));
+  }
+  throw new Error('Sepolia did not finalize this note in time. Try again later.');
+}
 
 elements.notePicker.addEventListener('change', () => {
   state.note = state.notes.find(note => same(note.id, elements.notePicker.value)) ?? null;
@@ -233,19 +325,21 @@ elements.notePicker.addEventListener('change', () => {
     offerDownload(packageFor(state.note, state.package), 'Selected note differs from the uploaded file. Download an updated note file before continuing.');
   }
 });
-elements.amount.addEventListener('input', renderPreview);
+elements.amount.addEventListener('input', () => { state.quote = null; renderPreview(); });
+elements.outputToken.addEventListener('change', () => { state.quote = null; renderAction(); });
 elements.useMax.addEventListener('click', () => {
   if (!state.note) return;
   elements.amount.value = format(BigInt(state.note.amount));
   renderPreview();
 });
 
-elements.form.addEventListener('submit', event => {
+elements.form.addEventListener('submit', async event => {
   event.preventDefault();
   try {
     if (!state.note || !state.package) throw new Error('Load an unspent note first.');
     const amount = parseAmount(elements.amount.value);
     if (amount > BigInt(state.note.amount)) throw new Error('Amount exceeds the private note balance.');
+    if (swapping()) { await showSwapReview(amount); return; }
     const recipient = validAddress(elements.recipient.value);
     elements.reviewAmount.textContent = `${format(amount)} ${tokenFor(state.package).symbol}`;
     elements.reviewRecipient.textContent = recipient;
@@ -253,6 +347,270 @@ elements.form.addEventListener('submit', event => {
     elements.dialog.showModal();
   } catch (error) { status(error.message, 'error'); }
 });
+
+async function showSwapReview(amount) {
+  if (!state.note || !state.package || !same(tokenFor(state.package)?.address, STRK)) {
+    throw new Error('Load an unspent STRK note first.');
+  }
+  const market = marketSwapping();
+  let fee;
+  let expected;
+  if (market) {
+    busy(true);
+    try {
+      status('Simulating the STRK to ETH swap against Ekubo Sepolia liquidity.');
+      const response = await fetch(`${location.origin}/relay/quote-ekubo`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ amount: amount.toString() }), signal: AbortSignal.timeout(90_000) });
+      const quote = await response.json();
+      if (!response.ok || !same(quote.amount, amount) || !same(quote.executor, EKUBO_EXECUTOR) ||
+          !same(quote.router, EKUBO_ROUTER)) throw new Error(quote.error || 'Could not quote this Sepolia swap.');
+      state.quote = quote;
+      fee = BigInt(quote.expectedFee);
+      expected = BigInt(quote.expectedNet);
+    } finally { busy(false); }
+    if (expected <= 0n || BigInt(state.quote.minimumNet) <= 0n) throw new Error('Ekubo quote has no usable ETH output.');
+  } else {
+    fee = outputFee(amount);
+    if (fee >= amount) throw new Error('Choose a larger amount so the TestBTC output is positive after the fee.');
+    expected = amount - fee;
+  }
+  elements.swapReviewTitle.textContent = `STRK to ${market ? 'ETH' : 'TestBTC'}`;
+  elements.swapReviewOutputLabel.textContent = `Private ${market ? 'ETH' : 'TestBTC'} after fee`;
+  elements.swapReviewFeeLabel.textContent = `Pool fee (1% ${market ? 'ETH' : 'TestBTC'})`;
+  elements.swapReviewMinimumRow.classList.toggle('hidden', !market);
+  elements.swapReviewHelp.textContent = market
+    ? 'This quote uses current Ekubo Sepolia test liquidity, which may differ greatly from mainnet. Execution rechecks the minimum ETH received. Save both new note files.'
+    : 'Fixed 1:1 test quote. TestBTC has no BTC value. Save both new note files.';
+  elements.swapReviewAmount.textContent = `${format(amount)} STRK`;
+  elements.swapReviewOutput.textContent = `${format(expected)} ${market ? 'ETH' : 'TestBTC'} estimated`;
+  elements.swapReviewFee.textContent = `${format(fee)} ${market ? 'ETH' : 'TestBTC'}`;
+  if (market) elements.swapReviewMinimum.textContent = `${format(BigInt(state.quote.minimumNet))} ETH`;
+  elements.swapReviewRemaining.textContent = `${format(BigInt(state.note.amount) - amount)} STRK`;
+  renderPreview();
+  elements.swapDialog.showModal();
+}
+
+elements.swapConfirm.addEventListener('click', async () => {
+  if (marketSwapping()) { await submitEkuboSwap(); return; }
+  if (state.busy || !state.note || !state.package) return;
+  const pkg = state.package;
+  const note = state.note;
+  const amount = parseAmount(elements.amount.value);
+  const remainder = BigInt(note.amount) - amount;
+  const fee = outputFee(amount);
+  elements.swapDialog.close();
+  busy(true);
+  try {
+    if (!same(tokenFor(pkg)?.address, STRK) || amount > BigInt(note.amount) || fee >= amount) {
+      throw new Error('The selected STRK note or swap amount changed.');
+    }
+    const { rpc, transfers } = makeClient(pkg);
+    status('Checking the STRK note, swap contract, pool fee, and TestBTC liquidity.');
+    if (await rpc.getChainId() !== CHAIN_ID || !same(await rpc.getClassHashAt(POOL, 'latest'), POOL_CLASS) ||
+        !same(await rpc.getClassHashAt(TEST_SWAP, 'latest'), TEST_SWAP_CLASS)) {
+      throw new Error('Unexpected Starknet chain, pool, or test swap contract.');
+    }
+    const nullifier = compute_nullifier(BigInt(note.witness.channelKey), BigInt(STRK), note.witness.nonce, BigInt(pkg.recipientViewingKey));
+    if (!same((await poolCall(rpc, 'nullifier_exists', [String(nullifier)]))[0], 0n)) {
+      throw new Error('This private note has already been spent. Find available balance again.');
+    }
+    if (!same((await poolCall(rpc, 'get_fee_amount'))[0], 0n)) throw new Error('The pool fee changed.');
+    if ((await balanceOf(rpc, STRK, POOL)) < amount) throw new Error('Pool STRK balance is too low.');
+    if ((await balanceOf(rpc, TEST_BTC, TEST_SWAP)) < amount) throw new Error('Test swap has insufficient TestBTC liquidity.');
+    const provingBlock = await noteProvingBlock(rpc, pkg);
+    status(`Generating the STARK proof on the eight core VPS at block ${provingBlock}. This can take a few minutes.`);
+    const { call, proof } = (await transfers.build({
+      autoSetup: true, autoDiscover: { notes: 'refresh', channels: 'refresh' }, provingBlockId: provingBlock,
+    }).with(STRK, t => t.inputs(note).withdraw({ recipient: TEST_SWAP, amount }))
+      .surplusTo(pkg.recipientAddress, false)
+      .with(TEST_BTC, t => t.transfer({ recipient: pkg.recipientAddress, amount: Open }))
+      .invoke(({ openNotes, withdrawals }) => {
+        if (openNotes.length !== 1 || withdrawals.length !== 1 ||
+            !same(openNotes[0].token, TEST_BTC) || !same(withdrawals[0].recipient, TEST_SWAP) ||
+            !same(withdrawals[0].token, STRK) || BigInt(withdrawals[0].amount) !== amount) {
+          throw new Error('The proof builder produced an unexpected test swap route.');
+        }
+        return { contractAddress: TEST_SWAP, calldata: [amount, openNotes[0].noteId] };
+      }).execute({ provingBlockId: provingBlock })).callAndProof;
+    if (!same(call.contractAddress, POOL) || call.entrypoint !== 'apply_actions' || !proof.data ||
+        proof.proofFacts?.length !== 9 || !same(proof.proofFacts[4], provingBlock)) {
+      throw new Error('The prover returned an unexpected swap proof.');
+    }
+    if (provingBlock + 450 <= await rpc.getBlockNumber()) throw new Error('Proof expired. Please try again.');
+    status('Submitting the private test swap to Starknet Sepolia.');
+    const response = await fetch(`${location.origin}/relay/submit-test-swap`, { method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ call, proof: { data: proof.data, proofFacts: proof.proofFacts } }),
+      signal: AbortSignal.timeout(120_000) });
+    const result = await response.json();
+    if (!response.ok || !result.transactionHash) throw new Error(result.error || 'Relayer rejected the test swap.');
+    const txHash = result.transactionHash;
+    elements.txLink.href = `https://sepolia.voyager.online/tx/${txHash}`;
+    elements.txLink.classList.remove('hidden');
+    status('Test swap submitted. Waiting for Sepolia confirmation.');
+    const receipt = await rpc.waitForTransaction(txHash, { retryInterval: 4000,
+      successStates: ['ACCEPTED_ON_L2', 'ACCEPTED_ON_L1'] });
+    if (!receipt.isSuccess()) throw new Error('The test swap did not succeed. Check its explorer page.');
+    const events = receipt.events.filter(event => same(event.from_address, POOL));
+    const output = events.find(event => same(event.keys[0], hash.getSelectorFromName('OpenNoteDeposited')) &&
+      same(event.keys[1], TEST_SWAP) && same(event.keys[2], TEST_BTC) && same(event.data[0], amount - fee));
+    const spent = events.find(event => same(event.keys[0], hash.getSelectorFromName('NoteUsed')) && same(event.keys[1], nullifier));
+    const changeCreated = events.find(event => same(event.keys[0], hash.getSelectorFromName('EncNoteCreated')));
+    if (!output || !spent || (remainder > 0n && !changeCreated)) {
+      throw new Error('The swap settled, but its note events need review. Save the transaction link and recovery file.');
+    }
+    const outputPkg = { ...pkg, tokenAddress: TEST_BTC, tokenSymbol: 'TestBTC',
+      testBTCToken: TEST_BTC, amountBaseUnits: String(amount - fee), amountTestBTC: format(amount - fee),
+      noteId: hex(output.keys[3]), swapTransaction: txHash };
+    delete outputPkg.witness;
+    let outputNote;
+    let changeNote;
+    status('Swap confirmed. Discovering the new private TestBTC and STRK notes.');
+    for (let i = 0; i < 12 && (!outputNote || (remainder > 0n && !changeNote)); i++) {
+      const btcNotes = await discover(outputPkg, rpc, transfers);
+      outputNote = btcNotes.find(item => same(item.id, output.keys[3]));
+      if (remainder > 0n) {
+        const strkNotes = await discover(pkg, rpc, transfers);
+        changeNote = strkNotes.find(item => same(item.id, changeCreated.keys[1]));
+      }
+      if (!outputNote || (remainder > 0n && !changeNote)) await new Promise(resolve => setTimeout(resolve, 5000));
+    }
+    if (outputNote && same(outputNote.amount, amount - fee) && outputNote.open === true) {
+      state.exportNote = packageFor(outputNote, pkg, txHash, TOKENS.find(item => same(item.address, TEST_BTC)));
+      state.package = state.exportNote;
+      state.note = outputNote;
+      renderNote();
+    } else {
+      state.exportNote = outputPkg;
+      state.note = null;
+      renderNote();
+    }
+    elements.download.classList.remove('hidden');
+    if (remainder > 0n) {
+      state.exportChangeNote = changeNote && same(changeNote.amount, remainder) && changeNote.open === false
+        ? packageFor(changeNote, pkg, txHash) : { ...pkg, swapTransaction: txHash };
+      elements.downloadChange.classList.remove('hidden');
+    }
+    status(`Swap confirmed: ${format(amount - fee)} mock TestBTC is private. Download the TestBTC note${remainder > 0n ? ' and STRK change note' : ''} now.`, 'success');
+  } catch (error) { status(error.message || 'Test swap failed.', 'error'); }
+  finally { busy(false); }
+});
+
+async function submitEkuboSwap() {
+  if (state.busy || !state.note || !state.package || !state.quote) return;
+  const pkg = state.package;
+  const note = state.note;
+  const quote = state.quote;
+  const amount = parseAmount(elements.amount.value);
+  const remainder = BigInt(note.amount) - amount;
+  const minimum = BigInt(quote.minimumGross);
+  elements.swapDialog.close();
+  busy(true);
+  try {
+    if (!same(tokenFor(pkg)?.address, STRK) || !same(quote.amount, amount) ||
+        amount > BigInt(note.amount) || minimum <= 0n) {
+      throw new Error('The selected STRK note, swap amount, or quote changed. Review the swap again.');
+    }
+    const { rpc, transfers } = makeClient(pkg);
+    status('Checking the private STRK note, Ekubo executor, and pool fee.');
+    if (await rpc.getChainId() !== CHAIN_ID || !same(await rpc.getClassHashAt(POOL, 'latest'), POOL_CLASS) ||
+        !same(await rpc.getClassHashAt(EKUBO_EXECUTOR, 'latest'), EKUBO_EXECUTOR_CLASS) ||
+        !same(await rpc.getClassHashAt(EKUBO_ROUTER, 'latest'), EKUBO_ROUTER_CLASS)) {
+      throw new Error('Unexpected Starknet chain, pool, or Ekubo swap contract.');
+    }
+    const nullifier = compute_nullifier(BigInt(note.witness.channelKey), BigInt(STRK),
+      note.witness.nonce, BigInt(pkg.recipientViewingKey));
+    if (!same((await poolCall(rpc, 'nullifier_exists', [String(nullifier)]))[0], 0n)) {
+      throw new Error('This private note has already been spent. Find available balance again.');
+    }
+    if (!same((await poolCall(rpc, 'get_fee_amount'))[0], 0n)) throw new Error('The pool fee changed.');
+    if ((await balanceOf(rpc, STRK, POOL)) < amount) throw new Error('Pool STRK balance is too low.');
+    const provingBlock = await noteProvingBlock(rpc, pkg);
+    let outputNoteId;
+    status(`Generating the STARK proof on the eight core VPS at block ${provingBlock}. This can take a few minutes.`);
+    const { call, proof } = (await transfers.build({
+      autoSetup: true, autoDiscover: { notes: 'refresh', channels: 'refresh' }, provingBlockId: provingBlock,
+    }).with(STRK, t => t.inputs(note).withdraw({ recipient: EKUBO_EXECUTOR, amount }))
+      .surplusTo(pkg.recipientAddress, false)
+      .with(ETH, t => t.transfer({ recipient: pkg.recipientAddress, amount: Open }))
+      .invoke(({ openNotes, withdrawals }) => {
+        if (openNotes.length !== 1 || withdrawals.length !== 1 ||
+            !same(openNotes[0].token, ETH) || !same(withdrawals[0].recipient, EKUBO_EXECUTOR) ||
+            !same(withdrawals[0].token, STRK) || BigInt(withdrawals[0].amount) !== amount) {
+          throw new Error('The proof builder produced an unexpected Ekubo swap route.');
+        }
+        outputNoteId = openNotes[0].noteId;
+        return { contractAddress: EKUBO_EXECUTOR, calldata: [
+          EKUBO_ROUTER, STRK, amount, 0n, STRK, ETH, BigInt(POOL_FEE),
+          BigInt(POOL_TICK_SPACING), 0n, minimum, 0n, 0n, outputNoteId,
+        ] };
+      }).execute({ provingBlockId: provingBlock })).callAndProof;
+    if (!same(call.contractAddress, POOL) || call.entrypoint !== 'apply_actions' || !proof.data ||
+        proof.proofFacts?.length !== 9 || !same(proof.proofFacts[4], provingBlock)) {
+      throw new Error('The prover returned an unexpected swap proof.');
+    }
+    if (provingBlock + 450 <= await rpc.getBlockNumber()) throw new Error('Proof expired. Review a fresh quote and try again.');
+    status('Submitting the private Ekubo swap to Starknet Sepolia.');
+    const response = await fetch(`${location.origin}/relay/submit-ekubo-swap`, { method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ call, proof: { data: proof.data, proofFacts: proof.proofFacts } }),
+      signal: AbortSignal.timeout(120_000) });
+    const result = await response.json();
+    if (!response.ok || !result.transactionHash) throw new Error(result.error || 'Relayer rejected the Ekubo swap.');
+    const txHash = result.transactionHash;
+    elements.txLink.href = `https://sepolia.voyager.online/tx/${txHash}`;
+    elements.txLink.classList.remove('hidden');
+    status('Ekubo swap submitted. Waiting for Sepolia confirmation.');
+    const receipt = await rpc.waitForTransaction(txHash, { retryInterval: 4000,
+      successStates: ['ACCEPTED_ON_L2', 'ACCEPTED_ON_L1'] });
+    if (!receipt.isSuccess()) throw new Error('The Ekubo swap did not succeed. Check its explorer page.');
+    const events = receipt.events.filter(event => same(event.from_address, POOL));
+    const output = events.find(event => same(event.keys[0], hash.getSelectorFromName('OpenNoteDeposited')) &&
+      same(event.keys[1], EKUBO_EXECUTOR) && same(event.keys[2], ETH) && same(event.keys[3], outputNoteId));
+    const spent = events.find(event => same(event.keys[0], hash.getSelectorFromName('NoteUsed')) &&
+      same(event.keys[1], nullifier));
+    const changeCreated = events.find(event => same(event.keys[0], hash.getSelectorFromName('EncNoteCreated')));
+    const outputAmount = output ? BigInt(output.data[0]) : 0n;
+    if (!output || !spent || outputAmount < BigInt(quote.minimumNet) || (remainder > 0n && !changeCreated)) {
+      throw new Error('The swap settled, but its private note events need review. Save the transaction link and recovery file.');
+    }
+    const outputPkg = { ...pkg, tokenAddress: ETH, tokenSymbol: 'ETH',
+      amountBaseUnits: outputAmount.toString(), noteId: hex(output.keys[3]), swapTransaction: txHash };
+    delete outputPkg.witness;
+    let outputNote;
+    let changeNote;
+    status('Swap confirmed. Discovering the new private ETH and STRK notes.');
+    for (let i = 0; i < 12 && (!outputNote || (remainder > 0n && !changeNote)); i++) {
+      const ethNotes = await discover(outputPkg, rpc, transfers);
+      outputNote = ethNotes.find(item => same(item.id, output.keys[3]));
+      if (remainder > 0n) {
+        const strkNotes = await discover(pkg, rpc, transfers);
+        changeNote = strkNotes.find(item => same(item.id, changeCreated.keys[1]));
+      }
+      if (!outputNote || (remainder > 0n && !changeNote)) await new Promise(resolve => setTimeout(resolve, 5000));
+    }
+    if (outputNote && same(outputNote.amount, outputAmount) && outputNote.open === true) {
+      state.exportNote = packageFor(outputNote, pkg, txHash, TOKENS.find(item => same(item.address, ETH)));
+      state.package = state.exportNote;
+      state.note = outputNote;
+      renderNote();
+    } else {
+      state.exportNote = outputPkg;
+      state.note = null;
+      renderNote();
+    }
+    elements.download.classList.remove('hidden');
+    if (remainder > 0n) {
+      state.exportChangeNote = changeNote && same(changeNote.amount, remainder) && changeNote.open === false
+        ? packageFor(changeNote, pkg, txHash) : { ...pkg, swapTransaction: txHash };
+      elements.downloadChange.classList.remove('hidden');
+    }
+    state.quote = null;
+    status(`Ekubo swap confirmed: ${format(outputAmount)} ETH is private after the pool fee. Download the ETH note${remainder > 0n ? ' and STRK change note' : ''} now.`, 'success');
+  } catch (error) { status(error.message || 'Ekubo swap failed.', 'error'); }
+  finally { busy(false); }
+}
 
 elements.confirm.addEventListener('click', async () => {
   if (state.busy || !state.note || !state.package) return;
@@ -265,22 +623,19 @@ elements.confirm.addEventListener('click', async () => {
   elements.dialog.close();
   busy(true);
   try {
-    const { rpc, account, transfers } = makeClient(pkg);
-    status('Checking the note, pool fee, and test STRK gas balance.');
+    const { rpc, transfers } = makeClient(pkg);
+    status('Checking the note, pool fee, and testnet balances.');
     if (await rpc.getChainId() !== CHAIN_ID || !same(await rpc.getClassHashAt(POOL, 'latest'), POOL_CLASS)) {
       throw new Error('Unexpected Starknet chain or pool contract.');
     }
     const nullifier = compute_nullifier(BigInt(note.witness.channelKey), BigInt(selected.address), note.witness.nonce, BigInt(pkg.recipientViewingKey));
     const spent = (await poolCall(rpc, 'nullifier_exists', [String(nullifier)]))[0];
     const fee = (await poolCall(rpc, 'get_fee_amount'))[0];
-    const gas = await balanceOf(rpc, STRK, pkg.recipientAddress);
     if (!same(spent, 0n)) throw new Error('This private note has already been spent. Find available balance again.');
     if (!same(fee, 0n)) throw new Error('The pool fee changed. Withdrawal stopped before proof generation.');
-    if (gas < 4n * UNIT) throw new Error(`The note holder needs more test STRK for gas. Current balance: ${format(gas)} STRK.`);
     if ((await balanceOf(rpc, selected.address, POOL)) < BigInt(note.amount)) throw new Error(`Pool ${selected.symbol} balance is too low.`);
     const destinationBefore = await balanceOf(rpc, selected.address, recipient);
-    const head = await rpc.getBlockNumber();
-    const provingBlock = head - 12;
+    const provingBlock = await noteProvingBlock(rpc, pkg);
     status(`Generating the STARK proof on the eight core VPS at block ${provingBlock}. This can take a few minutes.`);
     const { call, proof } = (await transfers.build({
       autoSetup: true,
@@ -295,9 +650,13 @@ elements.confirm.addEventListener('click', async () => {
     }
     if (provingBlock + 450 <= await rpc.getBlockNumber()) throw new Error('Proof expired. Please try again.');
     status('Submitting withdrawal to Starknet Sepolia.');
-    let tx;
-    try { tx = await account.execute(call, { tip: 0n, proof: proof.data, proofFacts: proof.proofFacts }); }
-    catch (error) { throw new Error(`Starknet rejected the transaction: ${String(error.message).slice(-400)}`); }
+    const response = await fetch(`${location.origin}/relay/submit`, { method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ call, proof: { data: proof.data, proofFacts: proof.proofFacts } }),
+      signal: AbortSignal.timeout(120_000) });
+    const result = await response.json();
+    if (!response.ok || !result.transactionHash) throw new Error(`Relayer rejected the withdrawal: ${String(result.error).slice(-400)}`);
+    const tx = { transaction_hash: result.transactionHash };
     elements.txLink.href = `https://sepolia.voyager.online/tx/${tx.transaction_hash}`;
     elements.txLink.classList.remove('hidden');
     status('Transaction submitted. Waiting for Sepolia confirmation.');
@@ -342,13 +701,9 @@ elements.confirm.addEventListener('click', async () => {
 elements.download.addEventListener('click', () => {
   if (!state.exportNote) return;
   const id = hex(state.exportNote.noteId).slice(2, 12);
-  const blob = new Blob([`${JSON.stringify(state.exportNote, null, 2)}\n`], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = `tornado-sepolia-note-${id}.json`;
-  document.body.append(anchor);
-  anchor.click();
-  anchor.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  downloadJson(state.exportNote, `tornado-sepolia-note-${id}.json`);
+});
+elements.downloadChange.addEventListener('click', () => {
+  if (!state.exportChangeNote) return;
+  downloadJson(state.exportChangeNote, `tornado-sepolia-strk-change-${hex(state.exportChangeNote.noteId).slice(2, 12)}.json`);
 });

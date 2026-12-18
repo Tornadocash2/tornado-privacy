@@ -1,10 +1,6 @@
 139.99.46.107.sslip.io {
     encode gzip
 
-    basicauth {
-        tornado __PASSWORD_HASH__
-    }
-
     header {
         Strict-Transport-Security "max-age=31536000"
         Content-Security-Policy "default-src 'self'; connect-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
@@ -38,6 +34,20 @@
 
     handle /relay/submit-private-token-fee {
         rewrite * /submit-private-token-fee
+        reverse_proxy 127.0.0.1:9903 {
+            header_up Authorization "Bearer {$TORNADO_RELAY_TOKEN}"
+        }
+    }
+
+    handle /relay/submit-test-swap {
+        rewrite * /submit-test-swap
+        reverse_proxy 127.0.0.1:9903 {
+            header_up Authorization "Bearer {$TORNADO_RELAY_TOKEN}"
+        }
+    }
+
+    handle /relay/submit {
+        rewrite * /submit
         reverse_proxy 127.0.0.1:9903 {
             header_up Authorization "Bearer {$TORNADO_RELAY_TOKEN}"
         }

@@ -1,0 +1,12 @@
+{
+  "chain": "SN_SEPOLIA",
+  "pool": "0x01ddf86198ccd47eb5f0e7968f3921c79f5651908f5a8092be627d8681353095",
+  "inputToken": "0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d",
+  "outputToken": "0x046c8595568ad2919e1c1df2acefa5dfa283042906997943cccd4b22f0499470",
+  "swap": "0x411416a273dfcaa7f155877f52d4097d0aff2eb0c9f349f31841a5f8943a6ca",
+  "swapClassHash": "0x02ce2be0c6f9e6746759a10162ae1cadd42dcbc5e9ffffe1bffe638792bd20b2",
+  "deploymentTransaction": "0x2d69403f6077620790163c9747b3c75a9d80379af1925fbd7e0c891c2152fcc",
+  "fundingTransaction": "0x37381f19a8c8865b72c1e90a6da7c2640943be10189786f0a3062e248d8eef",
+  "testBTCLiquidityBaseUnits": "5000000000000000000",
+  "quote": "1 STRK to 1 TestBTC before the pool output fee; test only"
+}

@@ -35,6 +35,7 @@ pub mod Privacy {
         send_message_to_server, storage_path_to_felt252, to_write_once_action, unpack,
     };
     use privacy::{errors, events};
+    use privacy::fee_policy;
     use starknet::account::Call;
     use starknet::storage::{
         Map, MutableVecTrait, StorageMapReadAccess, StoragePathEntry, StoragePointerReadAccess,
@@ -103,6 +104,9 @@ pub mod Privacy {
         fee_collector: ContractAddress,
         /// The number of blocks that a proof is valid for.
         proof_validity_blocks: u64,
+        /// Only this account may submit actions that can bring tokens into the pool.
+        /// Zero until configured, so deposits fail closed after an upgrade.
+        trusted_relayer: ContractAddress,
     }
 
     #[event]
@@ -131,6 +135,7 @@ pub mod Privacy {
         FeeAmountSet: events::FeeAmountSet,
         FeeCollectorSet: events::FeeCollectorSet,
         ProofValidityBlocksSet: events::ProofValidityBlocksSet,
+        TrustedRelayerSet: events::TrustedRelayerSet,
     }
 
     #[constructor]
@@ -739,6 +744,12 @@ pub mod Privacy {
             self.reentrancy_guard.start();
             self.pausable.assert_not_paused();
             self.validate_proof(:actions);
+            fee_policy::enforce_deposit_policy(
+                :actions,
+                collector: self.fee_collector.read(),
+                trusted_relayer: self.trusted_relayer.read(),
+                caller: get_caller_address(),
+            );
             self.collect_fee();
             self._apply_actions(:actions);
             self.reentrancy_guard.end();
@@ -920,8 +931,10 @@ pub mod Privacy {
             assert(current_amount.is_zero(), errors::NOTE_ALREADY_DEPOSITED);
             assert(token == note_token, errors::TOKEN_MISMATCH);
 
-            // Write the new `packed_value` (OPEN_NOTE_SALT, amount) to storage.
-            let new_packed_value = pack(value_1: OPEN_NOTE_SALT, value_2: amount);
+            let fee = fee_policy::deposit_fee(amount, self.fee_collector.read());
+            let net_amount = amount - fee;
+            // The note records only the amount retained after the service fee.
+            let new_packed_value = pack(value_1: OPEN_NOTE_SALT, value_2: net_amount);
             assert(new_packed_value.is_non_zero(), internal_errors::ZERO_NOTE_VALUE);
             note_entry.packed_value.write(new_packed_value);
 
@@ -931,8 +944,9 @@ pub mod Privacy {
                 recipient: get_contract_address(),
                 amount: amount.into(),
             );
+            checked_transfer(token_address: token, recipient: self.fee_collector.read(), amount: fee.into());
 
-            self.emit(events::OpenNoteDeposited { depositor, token, note_id, amount });
+            self.emit(events::OpenNoteDeposited { depositor, token, note_id, amount: net_amount });
         }
     }
 
@@ -994,6 +1008,10 @@ pub mod Privacy {
             self.fee_collector.read()
         }
 
+        fn get_trusted_relayer(self: @ContractState) -> ContractAddress {
+            self.trusted_relayer.read()
+        }
+
         fn get_proof_validity_blocks(self: @ContractState) -> u64 {
             self.proof_validity_blocks.read()
         }
@@ -1017,6 +1035,13 @@ pub mod Privacy {
             }
             self.fee_collector.write(fee_collector);
             self.emit(events::FeeCollectorSet { fee_collector });
+        }
+
+        fn set_trusted_relayer(ref self: ContractState, trusted_relayer: ContractAddress) {
+            self.common_roles.only_app_governor();
+            assert(trusted_relayer.is_non_zero(), errors::ZERO_TRUSTED_RELAYER);
+            self.trusted_relayer.write(trusted_relayer);
+            self.emit(events::TrustedRelayerSet { trusted_relayer });
         }
 
         fn set_proof_validity_blocks(ref self: ContractState, proof_validity_blocks: u64) {

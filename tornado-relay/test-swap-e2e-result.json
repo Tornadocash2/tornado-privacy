@@ -1,0 +1,15 @@
+{
+  "chain": "SN_SEPOLIA",
+  "depositTransaction": "0x7d642db901a2f9dd5a15ab76161e607c448c0f8885e8ee9c92128da785f11ac",
+  "swapTransaction": "0x3f84027539b949a7f23695db1945d36c7ad7423073b4b941c946da8ac6cd4b6",
+  "grossDepositSTRK": "0.01",
+  "depositFeeSTRK": "0.0001",
+  "privateSTRKAfterDeposit": "0.0099",
+  "swappedSTRK": "0.005",
+  "privateSTRKChange": "0.0049",
+  "grossTestBTCOutput": "0.005",
+  "outputFeeTestBTC": "0.00005",
+  "privateTestBTCOutput": "0.00495",
+  "outputNoteDiscovered": true,
+  "changeNoteDiscovered": true
+}

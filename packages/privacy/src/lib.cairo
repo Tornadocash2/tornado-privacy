@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod errors;
 pub mod events;
+pub mod fee_policy;
 pub mod hashes;
 pub mod interface;
 pub mod objects;
