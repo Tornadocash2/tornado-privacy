@@ -12,14 +12,13 @@ const POOL_CLASS = '0x4b9ec2a4e47af4b9e9cd6f5ba8bcef86aeb4c648b52af08607bf8379cc
 const OZ_ACCOUNT_CLASS = '0x5b4b537eaa2399e3aa99c4e2e0208ebd6c71bc1467938cd52c798c601e43564';
 const PORT = 9903;
 const MAX_BODY = 2_000_000;
-const accountFile = process.env.TORNADO_RELAY_ACCOUNT ?? '/home/ubuntu/tornado-relay/account.json';
-const tokenFile = process.env.TORNADO_RELAY_TOKEN_FILE ?? '/home/ubuntu/tornado-relay/token.txt';
+const accountFile = process.env.TORNADO_RELAY_ACCOUNT ?? '/var/lib/tornado-relay/account.json';
+const tokenFile = process.env.TORNADO_RELAY_TOKEN_FILE ?? '/var/lib/tornado-relay/token.txt';
 const accountConfig = JSON.parse(readFileSync(accountFile, 'utf8'));
 const token = readFileSync(tokenFile, 'utf8').trim();
-const rpcKey = process.env.ALCHEMY_RPC_KEY;
-if (!rpcKey || !/^[A-Za-z0-9_-]+$/.test(rpcKey) || token.length < 32) throw new Error('Relay configuration is incomplete');
+if (token.length < 32) throw new Error('Relay configuration is incomplete');
 if (BigInt(accountConfig.classHash) !== BigInt(OZ_ACCOUNT_CLASS)) throw new Error('Unexpected relayer account class');
-const rpc = new RpcProvider({ nodeUrl: `https://starknet-sepolia.g.alchemy.com/starknet/version/rpc/v0_10/${rpcKey}` });
+const rpc = new RpcProvider({ nodeUrl: 'http://127.0.0.1:9081/rpc' });
 const relayer = new Account({ provider: rpc, address: accountConfig.address, signer: accountConfig.privateKey, cairoVersion: '1' });
 if (await rpc.getChainId() !== constants.StarknetChainId.SN_SEPOLIA) throw new Error('Unexpected network');
 if (BigInt(await rpc.getClassHashAt(POOL, 'latest')) !== BigInt(POOL_CLASS)) throw new Error('Unexpected pool');
@@ -121,7 +120,8 @@ const server = createServer(async (req, res) => {
       const quote = await quoteEkubo(rpc, relayer, amount, { selector: quoteSelector });
       response(res, 200, quote);
     } catch (error) {
-      response(res, 400, { error: String(error.message).slice(0, 240) });
+      console.error('Quote failed:', error?.name ?? 'Error');
+      response(res, 400, { error: 'Quote unavailable. Please try again shortly.' });
     } finally { quoting = false; }
     return;
   }
@@ -173,9 +173,10 @@ const server = createServer(async (req, res) => {
       privateTokenFee: privateFee?.fee });
     console.log(`Submitted ${tx.transaction_hash}`);
   } catch (error) {
-    const detail = String(error.message).replace(/[A-Za-z0-9+/]{160,}={0,2}/g, '[proof omitted]').slice(-700);
-    console.error(`Submission failed: ${detail}`);
-    response(res, 400, { error: detail });
+    // RPC errors can embed proofs, note identifiers, calldata, or signatures.
+    // Keep those details out of both the public response and persistent logs.
+    console.error('Submission failed:', error?.name ?? 'Error');
+    response(res, 400, { error: 'Submission rejected. Check the note and transaction details, then retry.' });
   } finally {
     submitting = false;
   }

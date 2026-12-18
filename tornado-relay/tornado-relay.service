@@ -5,16 +5,32 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=ubuntu
-Group=ubuntu
-WorkingDirectory=/home/ubuntu/tornado-relay
-EnvironmentFile=/etc/caddy/tornado-rpc.env
-ExecStart=/home/ubuntu/tornado-relay/node /home/ubuntu/tornado-relay/relay.mjs
+User=tornado-relay
+Group=tornado-relay
+WorkingDirectory=/var/lib/tornado-relay
+StateDirectory=tornado-relay
+StateDirectoryMode=0700
+Environment=HOME=/var/lib/tornado-relay
+Environment=TORNADO_RELAY_ACCOUNT=/var/lib/tornado-relay/account.json
+Environment=TORNADO_RELAY_TOKEN_FILE=/var/lib/tornado-relay/token.txt
+ExecStart=/opt/tornado-relay/node /opt/tornado-relay/relay.mjs
 Restart=on-failure
 RestartSec=10
 NoNewPrivileges=true
 ProtectSystem=strict
+ProtectHome=true
 PrivateTmp=true
+PrivateDevices=true
+ProtectProc=invisible
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=true
+RestrictSUIDSGID=true
+UMask=0077
+MemoryMax=1G
+MemorySwapMax=1G
 
 [Install]
 WantedBy=multi-user.target

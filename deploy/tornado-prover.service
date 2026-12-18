@@ -1,0 +1,37 @@
+[Unit]
+Description=Tornado Sepolia transaction prover
+After=network-online.target caddy.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tornado-prover
+Group=tornado-prover
+WorkingDirectory=/var/lib/tornado-prover
+StateDirectory=tornado-prover
+CacheDirectory=tornado-prover
+StateDirectoryMode=0700
+CacheDirectoryMode=0700
+Environment=HOME=/var/lib/tornado-prover
+Environment=XDG_CACHE_HOME=/var/cache/tornado-prover
+ExecStart=/opt/tornado-prover/starknet_transaction_prover --chain-id SN_SEPOLIA --rpc-url http://127.0.0.1:9081/rpc --ip 127.0.0.1 --port 9902 --max-concurrent-requests 1 --max-queued-requests 2 --max-connections 4 --no-cors
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectProc=invisible
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=true
+RestrictSUIDSGID=true
+UMask=0077
+MemoryMax=20G
+MemorySwapMax=8G
+
+[Install]
+WantedBy=multi-user.target
