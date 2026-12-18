@@ -17,6 +17,6 @@ The 1% fee rounds up to the smallest token base unit and must leave a positive n
 
 ## Build and serve
 
-From this directory, run `../../toolchain/node/bin/node ../node_modules/vite/bin/vite.js build`. Copy `dist/` to `/var/www/tornado` on the testing VPS. Configure Caddy from `Caddyfile.template` with a bcrypt password hash and a root-owned `ALCHEMY_RPC_KEY` environment file loaded by the Caddy service, then reload Caddy. The public hostname is `139.99.46.107.sslip.io`; HTTPS and HTTP Basic authentication cover the UI, RPC proxy, and prover proxy.
+From this directory, run `../../toolchain/node/bin/node ../node_modules/vite/bin/vite.js build`. Copy `dist/` to `/var/www/tornado` on the testing VPS. Configure Caddy from `Caddyfile.template` with `TORNADO_PUBLIC_HOST` set to the UI's DNS hostname, a bcrypt password hash, and a root-owned `ALCHEMY_RPC_KEY` environment file loaded by the Caddy service, then reload Caddy. HTTPS and HTTP Basic authentication cover the UI, RPC proxy, and prover proxy.
 
 This page is for Sepolia testing only. Do not import mainnet keys or notes.
