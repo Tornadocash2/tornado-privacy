@@ -10,7 +10,7 @@ const accountConfig = accounts['alpha-sepolia']?.['final-tests-deployer'] ?? acc
 const contract = JSON.parse(readFileSync('target/release/ekubo_swap_anonymizer_EkuboSwapAnonymizer.contract_class.json', 'utf8'));
 const casm = JSON.parse(readFileSync('target/release/ekubo_swap_anonymizer_EkuboSwapAnonymizer.compiled_contract_class.json', 'utf8'));
 const classHash = hash.computeContractClassHash(contract);
-const rpc = new RpcProvider({ nodeUrl: process.env.SEPOLIA_POOL_RPC ?? 'https://139.99.46.107.sslip.io/rpc' });
+const rpc = new RpcProvider({ nodeUrl: process.env.SEPOLIA_POOL_RPC ?? 'http://127.0.0.1:9081/rpc' });
 if (await rpc.getChainId() !== constants.StarknetChainId.SN_SEPOLIA) throw new Error('Unexpected network');
 const account = new Account({ provider: rpc, address: accountConfig.address,
   signer: accountConfig.privateKey ?? accountConfig.private_key, cairoVersion: '1' });
