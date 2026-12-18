@@ -15,6 +15,12 @@ Account and note files are read in the browser tab and are not uploaded as files
 
 The 1% fee rounds up to the smallest token base unit and must leave a positive net note. The fee-enforcing pool class, trusted relayer, and collector are active on Sepolia. The current page is served at [139.99.46.107.sslip.io](https://139.99.46.107.sslip.io/).
 
+## Tor access
+
+Open `http://4xvqlixrkcajagrxzfy2pkqknk277r4bw2clpencfbupgjatnjlkklad.onion/` in Tor Browser. The public HTTPS page also sends an `Onion-Location` header, which lets Tor Browser offer the onion version. The onion service maps its port 80 to Caddy on `127.0.0.1:9081`; it serves the same UI, `/rpc`, `/prover`, and `/relay` routes. The onion service's private key stays on the VPS under `/var/lib/tor/tornado-ui/` and must not be committed to the repository.
+
+The VPS has Tor's v3 onion service configured in `/etc/tor/torrc` with `HiddenServiceDir /var/lib/tor/tornado-ui/` and `HiddenServicePort 80 127.0.0.1:9081`. The deployed Caddyfile is based on [Caddyfile.onion.template](Caddyfile.onion.template); its RPC and relay credentials still come from the Caddy service environment. The onion page, fee-policy route, and Sepolia RPC were checked through Tor. Wallet extension signing in Tor Browser has not been tested; Tor Browser does not include Braavos by default, and Tor recommends against adding extensions because they can weaken privacy.
+
 ## Build and serve
 
 From this directory, run `npm run build` with Node 20.19 or newer. Copy `dist/` to `/var/www/tornado` on the testing VPS. Configure Caddy from `Caddyfile.template` with a root-owned `ALCHEMY_RPC_KEY` environment file loaded by the Caddy service, then reload Caddy. The public hostname is `139.99.46.107.sslip.io`; HTTPS covers the public UI, RPC proxy, prover proxy, and relay routes. Public RPC and proving requests consume provider and VPS capacity.
