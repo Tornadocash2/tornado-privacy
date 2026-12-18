@@ -13,7 +13,7 @@ The Tornado brand symbol and favicon use the user supplied `200x200_STORM.png` i
 
 Account and note files are read in the browser tab and are not uploaded as files or saved in browser storage. Wallet signing keys remain in the extension. The note setup and final note files contain a separate account signing key: **anyone with either file can spend its notes**. Losing both can make the private balance unrecoverable. The wallet's public transfer to the note account is visible on Sepolia. The proof request sent through `/prover` includes the viewing key and other private proof inputs, so the VPS prover can read them. The page uses the VPS's authenticated Sepolia RPC through `/rpc`; its RPC credential is configured only on the VPS. The UI reaches the fee policy, private fee deposit, and withdrawal routes through `/relay`, with the relay bearer token held by the VPS proxy. Use this UI with testnet keys and notes only.
 
-The 1% fee rounds up to the smallest token base unit and must leave a positive net note. The fee-enforcing pool class, trusted relayer, and collector are active on Sepolia. The current page is served at [139.99.46.107.sslip.io](https://139.99.46.107.sslip.io/).
+The 1% fee rounds up to the smallest token base unit and must leave a positive net note. The fee-enforcing pool class, trusted relayer, and collector are active on Sepolia. The public page is served at the hostname configured in Caddy.
 
 ## Tor access
 
@@ -23,6 +23,6 @@ The VPS has Tor's v3 onion service configured in `/etc/tor/torrc` with `HiddenSe
 
 ## Build and serve
 
-From this directory, run `npm run build` with Node 20.19 or newer. Copy `dist/` to `/var/www/tornado` on the testing VPS. Configure Caddy from `Caddyfile.template` with a root-owned `ALCHEMY_RPC_KEY` environment file loaded by the Caddy service, then reload Caddy. The public hostname is `139.99.46.107.sslip.io`; HTTPS covers the public UI, RPC proxy, prover proxy, and relay routes. Public RPC and proving requests consume provider and VPS capacity.
+From this directory, run `npm run build` with Node 20.19 or newer. Copy `dist/` to `/var/www/tornado` on the testing VPS. Configure Caddy from `Caddyfile.template` with `TORNADO_PUBLIC_HOST` set to the UI's DNS hostname and a root-owned `ALCHEMY_RPC_KEY` environment file loaded by the Caddy service, then reload Caddy. HTTPS covers the public UI, RPC proxy, prover proxy, and relay routes. The deployment scripts use the local Caddy RPC endpoint by default; set `SEPOLIA_POOL_RPC` when running them elsewhere. Public RPC and proving requests consume provider and VPS capacity.
 
 This page is for Sepolia testing only. Do not import mainnet keys or notes.
